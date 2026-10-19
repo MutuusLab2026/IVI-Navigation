@@ -1,0 +1,613 @@
+import { useCallback, useEffect, useState } from "react";
+import defaultStaticShellUrl from "../assets/implementation/layers/Default-static-shell.svg?url";
+import defaultMapOverlayUrl from "../assets/implementation/layers/Default-map-overlay.svg?url";
+import destinationDialogPanelUrl from "../assets/implementation/layers/Destination-dialog-panel.svg?url";
+import destinationSearchPanelUrl from "../assets/implementation/layers/Destination-search-panel.svg?url";
+import drivingStaticShellUrl from "../assets/implementation/layers/Driving-static-shell.svg?url";
+import mapOverviewStaticShellUrl from "../assets/implementation/layers/Map-overview-static-shell.svg?url";
+import userAvatarUrl from "../assets/implementation/icons/Aosp-default-user.svg?url";
+import drivingReportPreview from "../config/driving-report-preview.json";
+import followingDistancePreview from "../config/following-distance-preview.json";
+import guidancePreview from "../config/guidance-preview.json";
+import icjcPreview from "../config/icjc-preview.json";
+import scenarioTiming from "../config/scenario-timing.json";
+import drive3dConfig from "../config/drive-3d.json";
+import Drive3DLayer, { type Drive3DStatus } from "./Drive3DLayer";
+import DrivingReport, { type DrivingReportData } from "./DrivingReport";
+import DecorativeTouchLayer, {
+  type DecorativeTouchVariant,
+} from "./DecorativeTouchLayer";
+import FollowingDistanceDanger from "./FollowingDistanceDanger";
+import FeatureProblemNotification from "./FeatureProblemNotification";
+import GoogleMapLayer from "./GoogleMapLayer";
+import { IcJcDoneToast, useIcJcStage } from "./IcJcGuidance";
+import RouteBanner, { type BannerManeuver } from "./RouteBanner";
+import type { NavigationGuidanceData } from "./navigationGuidanceModel";
+import NavigationGuidance from "./NavigationGuidance";
+import SafeDefaultNotification from "./SafeDefaultNotification";
+import {
+  TrialActiveArtwork,
+  TrialAppliedArtwork,
+  TrialApplyingArtwork,
+  TrialOfferArtwork,
+} from "./SuppliedScenarioArtwork";
+import TouchTarget from "./TouchTarget";
+
+type ScenarioState =
+  | "default"
+  | "panel-reference"
+  | "offer"
+  | "activation-applying"
+  | "activation-confirmed"
+  | "active"
+  | "map-overview"
+  | "destination-overview"
+  | "driving"
+  | "icjc-approach"
+  | "following-distance-alert"
+  | "feature-problem-notification"
+  | "safe-default"
+  | "driving-report";
+
+const scenarioStates = new Set<ScenarioState>([
+  "default",
+  "panel-reference",
+  "offer",
+  "activation-applying",
+  "activation-confirmed",
+  "active",
+  "map-overview",
+  "destination-overview",
+  "driving",
+  "icjc-approach",
+  "following-distance-alert",
+  "feature-problem-notification",
+  "safe-default",
+  "driving-report",
+]);
+
+const interactionExitDurationMs: Partial<Record<ScenarioState, number>> = {
+  offer: 180,
+  "activation-applying": 180,
+  "activation-confirmed": 180,
+  active: 180,
+  "driving-report": 200,
+};
+
+const waitFor = (durationMs: number) =>
+  new Promise<void>((resolve) => window.setTimeout(resolve, durationMs));
+
+function formatDuration(durationSeconds: number) {
+  const roundedSeconds = Math.round(durationSeconds);
+  const minutes = Math.floor(roundedSeconds / 60);
+  const seconds = roundedSeconds % 60;
+  return `${minutes}분 ${seconds}초`;
+}
+
+function buildDrivingReport(
+  durationSeconds: number,
+  distanceMeters: number,
+): DrivingReportData {
+  const rapidAccelerationCount = 0;
+  const suppressionInterventionCount = 0;
+  const followingCautionCount = 1;
+  const followingDangerCount = 0;
+  const icjcGuidanceCount = 1;
+  const icjcCorrectEntryCount = 1;
+  const missedIcjcEntryCount = Math.max(
+    0,
+    icjcGuidanceCount - icjcCorrectEntryCount,
+  );
+
+  // Demo-only score: 100 - rapid acceleration 5 - caution 3
+  // - danger 10 - missed IC/JC entry 5. Counts come from this fixed scenario.
+  const score = Math.max(
+    0,
+    100 -
+      rapidAccelerationCount * 5 -
+      followingCautionCount * 3 -
+      followingDangerCount * 10 -
+      missedIcjcEntryCount * 5,
+  );
+
+  return {
+    scoreText: String(score),
+    durationText: formatDuration(durationSeconds),
+    distanceText: `${(distanceMeters / 1000).toFixed(1)} km`,
+    rapidAccelerationCountText: String(rapidAccelerationCount),
+    suppressionInterventionCountText: String(suppressionInterventionCount),
+    followingCautionCountText: String(followingCautionCount),
+    followingDangerCountText: String(followingDangerCount),
+    icjcGuidanceCountText: String(icjcGuidanceCount),
+    icjcCorrectEntryCountText: String(icjcCorrectEntryCount),
+  };
+}
+
+const toBannerManeuver = (maneuver: string): BannerManeuver =>
+  /RIGHT/i.test(maneuver) ? "RIGHT" : /LEFT/i.test(maneuver) ? "LEFT" : "STRAIGHT";
+
+type AppProps = {
+  // Driving map: "3d" (standard) or "2d" (A/B view A).
+  view?: "3d" | "2d";
+  // Only the primary screen reports the drive's automatic actions (playback
+  // stop, IC/JC progress, kill after the stop) to the server; in the A/B split
+  // the second screen runs the same drive without reporting it twice.
+  primary?: boolean;
+};
+
+export default function App({ view = "3d", primary = true }: AppProps) {
+  const [scenario, setScenario] = useState<ScenarioState>("default");
+  const [navigationGuidance, setNavigationGuidance] =
+    useState<NavigationGuidanceData>(guidancePreview);
+  const [drivingReport, setDrivingReport] =
+    useState<DrivingReportData>(drivingReportPreview);
+  const [touchPending, setTouchPending] = useState(false);
+  const [interactionExitScenario, setInteractionExitScenario] =
+    useState<ScenarioState | null>(null);
+  const [transientExitScenario, setTransientExitScenario] =
+    useState<ScenarioState | null>(null);
+  const [drive3dStatus, setDrive3dStatus] = useState<Drive3DStatus>("loading");
+  const handlePlaybackStop = useCallback(
+    ({
+      durationSeconds,
+      distanceMeters,
+    }: {
+      durationSeconds: number;
+      distanceMeters: number;
+    }) => {
+      setDrivingReport(buildDrivingReport(durationSeconds, distanceMeters));
+      if (!primary) return;
+      void fetch("/mock/action/playback-stopped", { method: "POST" }).then(
+        (response) => {
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+        },
+      ).catch((error: unknown) => {
+        console.error("[IVI MOCK] Playback-stop action failed.", error);
+      });
+    },
+    [primary],
+  );
+
+  const handleProgressChange = useCallback(
+    ({
+      durationSeconds,
+      distanceMeters,
+    }: {
+      durationSeconds: number;
+      distanceMeters: number;
+    }) => {
+      setDrivingReport(buildDrivingReport(durationSeconds, distanceMeters));
+    },
+    [],
+  );
+
+  // Car stopped after the feature-problem notice: switch to Safe Default (kill)
+  // on its own, as the demo would after the driver has pulled over.
+  const handleStoppedForNotice = useCallback(() => {
+    if (!primary) return;
+    void fetch("/mock/trigger", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event: "kill" }),
+    }).then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    }).catch((error: unknown) => {
+      console.error("[IVI MOCK] Automatic kill after stop failed.", error);
+    });
+  }, [primary]);
+
+  const handleIcjcApproach = useCallback(() => {
+    if (!primary) return;
+    void fetch("/mock/action/icjc-progress", { method: "POST" }).then(
+      (response) => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+      },
+    ).catch((error: unknown) => {
+      console.error("[IVI MOCK] IC/JC progress action failed.", error);
+    });
+  }, [primary]);
+
+  useEffect(() => {
+    const events = new EventSource("/events");
+    const updateScenario = (event: MessageEvent<string>) => {
+      if (scenarioStates.has(event.data as ScenarioState)) {
+        setInteractionExitScenario(null);
+        setTransientExitScenario(null);
+        setScenario(event.data as ScenarioState);
+      }
+    };
+    const startTransientExit = (event: MessageEvent<string>) => {
+      if (scenarioStates.has(event.data as ScenarioState)) {
+        setTransientExitScenario(event.data as ScenarioState);
+      }
+    };
+    events.addEventListener("scenario", updateScenario as EventListener);
+    events.addEventListener("transient-exit", startTransientExit as EventListener);
+    return () => {
+      events.removeEventListener("scenario", updateScenario as EventListener);
+      events.removeEventListener("transient-exit", startTransientExit as EventListener);
+      events.close();
+    };
+  }, []);
+
+  const postTouchAction = async (
+    path: string,
+    exitingScenario?: ScenarioState,
+  ) => {
+    if (touchPending) {
+      return;
+    }
+
+    setTouchPending(true);
+    try {
+      const exitDuration = exitingScenario
+        ? interactionExitDurationMs[exitingScenario] ?? 0
+        : 0;
+      if (exitingScenario && exitDuration > 0) {
+        setInteractionExitScenario(exitingScenario);
+        await waitFor(exitDuration);
+      }
+
+      const response = await fetch(path, { method: "POST" });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+    } catch (error) {
+      setInteractionExitScenario(null);
+      console.error("[IVI MOCK] Touch action failed.", error);
+    } finally {
+      setTouchPending(false);
+    }
+  };
+
+  const isDriving =
+    scenario === "driving" ||
+    scenario === "icjc-approach" ||
+    scenario === "following-distance-alert" ||
+    scenario === "feature-problem-notification";
+  const icjc = useIcJcStage(scenario === "icjc-approach", icjcPreview, navigationGuidance.icjcRemainingMeters);
+  // Blue IC/JC banner while approaching and entering; once passed, the normal
+  // banner (next road) is shown again.
+  const showIcJcBanner = scenario === "icjc-approach" && icjc.stage !== "complete";
+  const playbackKey = "standard-driving";
+  // Back on the home screen after a drive (report closed or reset), the 3D view
+  // starts over from the start position.
+  const [driveCycle, setDriveCycle] = useState(0);
+  const [lastSceneGroup, setLastSceneGroup] = useState<"pre" | "other">("pre");
+  const sceneGroup =
+    scenario === "default" || scenario === "offer" || scenario === "activation-applying" ||
+    scenario === "activation-confirmed" || scenario === "active"
+      ? "pre"
+      : "other";
+  if (sceneGroup !== lastSceneGroup) {
+    setLastSceneGroup(sceneGroup);
+    if (sceneGroup === "pre") setDriveCycle((count) => count + 1);
+  }
+  // Check aid: `?from=60` starts the standard drive at 60 s (to look at a
+  // later part of the course without driving there first).
+  const checkFromMs = Number(new URLSearchParams(window.location.search).get("from") ?? 0) * 1000 || 0;
+  const playbackStartMs = checkFromMs;
+  const isDestinationOverviewScene =
+    scenario === "destination-overview" ||
+    scenario === "safe-default" ||
+    scenario === "driving-report";
+  // Home, trial offer and activation screens (the 2D map would be in "home").
+  const isPreDriveScene =
+    !isDriving && !isDestinationOverviewScene && scenario !== "map-overview";
+  // The 3D view is also shown before the drive (car stopped at the start) and
+  // after it (destination, Kill notice, report: car stopped where it ended), so
+  // the screen never switches between the 2D map and the 3D view.
+  const show3dDriving =
+    (isDriving || isPreDriveScene || isDestinationOverviewScene) && drive3dConfig.enabled;
+  // The 3D drive owns the scenario (banners, IC/JC, report, arrival) unless it
+  // failed to start, in which case the 2D route playback takes over.
+  const use3dPlayback = isDriving && show3dDriving && drive3dStatus !== "failed";
+  const playbackEndMs = scenarioTiming.drivingEndMs;
+  const isDestinationOverview = isDestinationOverviewScene;
+  const isMapOverview = scenario === "map-overview" || isDestinationOverview;
+  const decorativeTouchVariant: DecorativeTouchVariant =
+    scenario === "driving-report"
+      ? "report"
+      : isDriving
+        ? "driving"
+        : isMapOverview
+          ? "overview"
+          : "home";
+  const showDecorativeTouchLayer =
+    scenario !== "offer" &&
+    scenario !== "activation-applying" &&
+    scenario !== "activation-confirmed" &&
+    scenario !== "panel-reference";
+  const shellVariant = isDriving
+    ? "driving"
+    : isMapOverview
+      ? "overview"
+      : "home";
+  const shellUrl = isDriving
+    ? drivingStaticShellUrl
+    : isMapOverview
+      ? mapOverviewStaticShellUrl
+      : defaultStaticShellUrl;
+  const [shellTransition, setShellTransition] = useState(() => ({
+    current: { key: shellVariant, url: shellUrl },
+    previous: null as { key: string; url: string } | null,
+  }));
+
+  useEffect(() => {
+    if (shellTransition.current.key === shellVariant) {
+      return;
+    }
+
+    setShellTransition((current) => ({
+      current: { key: shellVariant, url: shellUrl },
+      previous: current.current,
+    }));
+
+    const cleanupTimer = window.setTimeout(() => {
+      setShellTransition((current) => ({ ...current, previous: null }));
+    }, 300);
+
+    return () => window.clearTimeout(cleanupTimer);
+  }, [shellUrl, shellVariant]);
+
+  return (
+    <main className="scene-stage" aria-label="IVI 기본 화면">
+      <div
+        className="scene-layers"
+        data-guidance-mode={isDriving ? "straight-preview" : "hidden"}
+      >
+        <GoogleMapLayer
+          playbackKey={playbackKey}
+          suspendDrivingVisuals={show3dDriving && drive3dStatus !== "failed"}
+          scene={
+            isDriving
+              ? "driving"
+              : isDestinationOverview
+                ? "destination"
+                : isMapOverview
+                  ? "overview"
+                  : "home"
+          }
+          playbackDisabled={use3dPlayback}
+          onGuidanceChange={setNavigationGuidance}
+          onProgressChange={handleProgressChange}
+          onPlaybackStop={handlePlaybackStop}
+          onIcjcApproach={handleIcjcApproach}
+          playbackStartMs={playbackStartMs}
+        />
+
+        {/* 3D driving view over the map area. The 2D layer underneath keeps
+            running the route playback that feeds guidance, IC/JC and report,
+            but is hidden while driving unless the 3D view fails to start. */}
+        {show3dDriving && (
+          <Drive3DLayer
+            playbackKey={`${playbackKey}-${driveCycle}`}
+            playbackStartMs={playbackStartMs}
+            followingAlertActive={scenario === "following-distance-alert"}
+            icjcActive={scenario === "icjc-approach"}
+            playbackEndMs={playbackEndMs}
+            onGuidanceChange={setNavigationGuidance}
+            onProgressChange={handleProgressChange}
+            onPlaybackStop={handlePlaybackStop}
+            onIcjcApproach={handleIcjcApproach}
+            onStatusChange={setDrive3dStatus}
+            paused={!isDriving}
+            stopRequested={scenario === "feature-problem-notification"}
+            onStoppedForNotice={handleStoppedForNotice}
+            layout={isPreDriveScene ? "home" : "driving"}
+            view={view}
+          />
+        )}
+
+        {shellTransition.previous && (
+          <img
+            key={`previous-${shellTransition.previous.key}`}
+            className="scene-layer scene-shell scene-shell--exit"
+            src={shellTransition.previous.url}
+            alt=""
+            draggable={false}
+          />
+        )}
+        <img
+          key={shellTransition.current.key}
+          className="scene-layer scene-shell scene-shell--enter"
+          src={shellTransition.current.url}
+          alt=""
+          draggable={false}
+        />
+
+        {isMapOverview && (
+          <img
+            className="map-overview-search map-overview-search--enter"
+            src={defaultMapOverlayUrl}
+            alt=""
+            draggable={false}
+          />
+        )}
+
+        <img
+          className="user-avatar-icon"
+          src={userAvatarUrl}
+          alt=""
+          draggable={false}
+        />
+
+        {showDecorativeTouchLayer && (
+          <DecorativeTouchLayer variant={decorativeTouchVariant} />
+        )}
+
+        {isDriving && <NavigationGuidance guidance={navigationGuidance} />}
+
+        {/* One top-left banner for the whole drive; the IC/JC guidance only
+            changes its contents (approach/entry: blue with the lane panel). */}
+        {isDriving && (
+          showIcJcBanner ? (
+            <RouteBanner
+              tone="icjc"
+              distanceText={icjc.distanceText}
+              label={icjc.stage === "approach" ? "판교 IC 접근 중" : "판교 IC"}
+              instruction={icjc.stage === "approach" ? "오른쪽 차선으로 미리 이동하세요." : "곧 IC에 진입합니다"}
+              maneuver={icjc.stage === "approach" ? "RIGHT" : "STRAIGHT"}
+            />
+          ) : (
+            <RouteBanner
+              tone="normal"
+              distanceText={navigationGuidance.currentDistanceText}
+              label={navigationGuidance.labelText ?? navigationGuidance.instruction}
+              maneuver={toBannerManeuver(navigationGuidance.currentManeuver)}
+              next={navigationGuidance.nextDistanceText
+                ? { text: navigationGuidance.nextDistanceText, maneuver: toBannerManeuver(navigationGuidance.nextManeuver) }
+                : undefined}
+            />
+          )
+        )}
+
+        {scenario === "icjc-approach" && icjc.stage === "complete" && <IcJcDoneToast />}
+
+        {scenario === "offer" && (
+          <>
+            <div
+              className={`dialog-scrim ${
+                interactionExitScenario === "offer"
+                  ? "dialog-scrim--exit"
+                  : "dialog-scrim--enter"
+              }`}
+              aria-hidden="true"
+            />
+            <TrialOfferArtwork
+              exiting={interactionExitScenario === "offer"}
+            />
+            <TouchTarget
+              className="trial-accept"
+              label="Beginner Care Pass 1회 체험하기"
+              disabled={touchPending}
+              onActivate={() =>
+                void postTouchAction("/mock/action/trial-accept", "offer")
+              }
+            />
+            <TouchTarget
+              className="trial-dismiss"
+              label="Beginner Care Pass 나중에"
+              disabled={touchPending}
+              onActivate={() =>
+                void postTouchAction("/mock/action/trial-dismiss", "offer")
+              }
+            />
+          </>
+        )}
+
+        {scenario === "panel-reference" && (
+          <img
+            className="scene-layer"
+            src={destinationDialogPanelUrl}
+            alt=""
+            draggable={false}
+          />
+        )}
+
+        {scenario === "driving-report" && (
+          <>
+            <img
+              className={`scene-layer report-panel-layer ${
+                interactionExitScenario === "driving-report"
+                  ? "report-panel-layer--exit"
+                  : "report-panel-layer--enter"
+              }`}
+              src={destinationSearchPanelUrl}
+              alt=""
+              draggable={false}
+            />
+            <DrivingReport
+              report={drivingReport}
+              exiting={interactionExitScenario === "driving-report"}
+            />
+            <TouchTarget
+              className="report-dismiss"
+              label="Driving Report 나중에"
+              disabled={touchPending}
+              onActivate={() =>
+                void postTouchAction(
+                  "/mock/action/report-dismiss",
+                  "driving-report",
+                )
+              }
+            />
+          </>
+        )}
+
+        {scenario === "activation-applying" && (
+          <>
+            <div
+              className={`dialog-scrim ${
+                interactionExitScenario === "activation-applying"
+                  ? "dialog-scrim--exit"
+                  : "dialog-scrim--enter"
+              }`}
+              aria-hidden="true"
+            />
+            <TrialApplyingArtwork
+              exiting={interactionExitScenario === "activation-applying"}
+            />
+          </>
+        )}
+
+        {scenario === "activation-confirmed" && (
+          <>
+            <div
+              className={`dialog-scrim ${
+                interactionExitScenario === "activation-confirmed"
+                  ? "dialog-scrim--exit"
+                  : "dialog-scrim--enter"
+              }`}
+              aria-hidden="true"
+            />
+            <TrialAppliedArtwork
+              exiting={interactionExitScenario === "activation-confirmed"}
+            />
+            <TouchTarget
+              className="activation-confirm"
+              label="Beginner Care Pass 체험 시작 확인"
+              disabled={touchPending}
+              onActivate={() =>
+                void postTouchAction(
+                  "/mock/action/activation-confirm",
+                  "activation-confirmed",
+                )
+              }
+            />
+          </>
+        )}
+
+        {/* The map-icon touch that opened the route overview is removed:
+            the demo goes from this active state straight to `driving`. */}
+        {scenario === "active" && (
+          <TrialActiveArtwork
+            exiting={interactionExitScenario === "active"}
+          />
+        )}
+
+        {scenario === "following-distance-alert" && (
+          <FollowingDistanceDanger
+            warning={followingDistancePreview}
+            exiting={transientExitScenario === "following-distance-alert"}
+          />
+        )}
+
+        {scenario === "feature-problem-notification" && (
+          <FeatureProblemNotification />
+        )}
+
+        {scenario === "safe-default" && (
+          <SafeDefaultNotification
+            exiting={transientExitScenario === "safe-default"}
+          />
+        )}
+
+      </div>
+    </main>
+  );
+}

@@ -1,0 +1,7 @@
+{
+  "name": "판교IC",
+  "distanceText": "110 m",
+  "startDistanceMeters": 110,
+  "targetStepIndex": 2,
+  "maneuver": "STRAIGHT"
+}

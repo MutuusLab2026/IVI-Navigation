@@ -1,0 +1,8 @@
+{
+  "followingDistanceStartMs": 8000,
+  "followingDistanceDisplayMs": 12000,
+  "icjcDisplayMs": 11800,
+  "drivingEndMs": 1800000,
+  "safeDefaultDisplayMs": 8000,
+  "hunExitMs": 250
+}

@@ -1,0 +1,57 @@
+<svg width="1920" height="1080" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g filter="url(#filter0_dd_250_1843)">
+<rect x="200" y="260" width="1520" height="560" rx="16" fill="#1F2123" shape-rendering="crispEdges" />
+
+
+</g><g><g xmlns="http://www.w3.org/2000/svg" font-family="Roboto, Noto Sans KR, Noto Sans CJK KR, sans-serif">
+  <text x="264" y="350" fill="#F1F0F4" font-size="42" font-weight="600">Beginner Care Pass</text>
+  <text x="264" y="405" fill="#C7C7C7" font-size="28" font-weight="400">처음이라 낯선 도로에서도, 더 안심하고 운전하세요.</text>
+  <text x="264" y="480" fill="#F1F0F4" font-size="28" font-weight="500">이번 주행 동안 초보 운전자를 위한 3가지 기능을 체험할 수 있습니다.</text>
+  <circle cx="274" cy="530" r="5" fill="#C7C7C7" />
+  <text x="300" y="539" fill="#F1F0F4" font-size="25" font-weight="400">급가속 억제</text>
+  <circle cx="274" cy="575" r="5" fill="#C7C7C7" />
+  <text x="300" y="584" fill="#F1F0F4" font-size="25" font-weight="400">전방 안전거리 확대 안내</text>
+  <circle cx="274" cy="620" r="5" fill="#C7C7C7" />
+  <text x="300" y="629" fill="#F1F0F4" font-size="25" font-weight="400">IC·JC 경로 사전안내</text>
+  <text x="264" y="690" fill="#C7C7C7" font-size="24" font-weight="400">이번 주행 종료 시 체험이 자동으로 종료됩니다.</text>
+  <text x="374" y="778" text-anchor="middle" fill="#64B5F6" font-size="28" font-weight="500">1회 체험하기</text>
+  <text x="586" y="778" text-anchor="middle" fill="#64B5F6" font-size="28" font-weight="500">나중에</text>
+</g></g><defs>
+
+
+
+
+
+<filter id="filter0_dd_250_1843" x="190" y="251" width="1540" height="580" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix" />
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha" />
+<feOffset dy="1" />
+<feGaussianBlur stdDeviation="1.5" />
+<feComposite in2="hardAlpha" operator="out" />
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.2 0" />
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_250_1843" />
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha" />
+<feOffset dy="1" />
+<feGaussianBlur stdDeviation="5" />
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.03 0" />
+<feBlend mode="normal" in2="effect1_dropShadow_250_1843" result="effect2_dropShadow_250_1843" />
+<feBlend mode="normal" in="SourceGraphic" in2="effect2_dropShadow_250_1843" result="shape" />
+</filter>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+</defs></svg>

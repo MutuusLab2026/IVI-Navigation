@@ -1,0 +1,14 @@
+{
+  "origin": {
+    "name": "판교IC 서울 방향 진입 램프 시작점",
+    "latitude": 37.396804,
+    "longitude": 127.101602
+  },
+  "destination": {
+    "name": "서울특별시 강남구 역삼동 723-7 (언주로85길 23-6)",
+    "latitude": 37.5004908,
+    "longitude": 127.0413631
+  },
+  "initialGuidanceStepIndex": 0,
+  "forceStraightGuidance": true
+}

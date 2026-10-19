@@ -1,0 +1,1537 @@
+:root {
+  background: #000;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #000;
+}
+
+.scene-stage {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+}
+
+.scene-layers {
+  position: relative;
+  /* 100% of the stage: the whole window, or half of it in the A/B split. */
+  width: min(100%, calc(100vh * 16 / 9));
+  aspect-ratio: 16 / 9;
+  container-type: inline-size;
+}
+
+/* A/B comparison: the entire IVI screen twice, side by side (A left: 2D map,
+   B right: 3D view). */
+.ab-split {
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  background: #000;
+}
+
+.ab-pane {
+  position: relative;
+  width: 50vw;
+}
+
+.ab-pane > .scene-stage {
+  width: 50vw;
+}
+
+/* Heading in the dark band above each half (RC-car dashboard tone). */
+.ab-title {
+  position: absolute;
+  z-index: 1;
+  left: 1.6vw;
+  /* just above the half screen (its height is 9/16 of its width) */
+  bottom: calc(50% + min(50vw, 100vh * 16 / 9) * 9 / 32 + 1.1vw);
+  display: flex;
+  align-items: center;
+  gap: 0.75vw;
+  font-family: Inter, Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  letter-spacing: -0.018em;
+  pointer-events: none;
+}
+
+.ab-title__chip {
+  padding: 0.35vw 0.5vw;
+  border: 1px solid rgba(87, 148, 242, 0.5);
+  border-radius: 3px;
+  background: rgba(87, 148, 242, 0.09);
+  color: #9cc1fb;
+  font: 650 0.68vw/1 "Roboto Mono", Consolas, monospace;
+  letter-spacing: 0.06em;
+}
+
+.ab-title__text {
+  color: #f4f5f5;
+  font-size: 1.45vw;
+  font-weight: 550;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+}
+
+/* 2D map (A/B view A): navigation puck fixed at the map centre. */
+.drive-2d-puck {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  opacity: 0.95;
+  pointer-events: none;
+  user-select: none;
+}
+
+.scene-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+
+/* AAOS-style disruptive dialog preview. The supplied SVG remains unchanged;
+   only its presentation layer and the agreed full-screen scrim are animated. */
+.dialog-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.dialog-scrim--enter {
+  animation: dialog-scrim-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.dialog-scrim--exit {
+  animation: dialog-scrim-exit 180ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.trial-dialog-layer {
+  z-index: 6;
+  transform-origin: center;
+}
+
+.trial-dialog-layer--enter {
+  animation: trial-dialog-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.trial-dialog-layer--exit {
+  animation: trial-dialog-exit 180ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.scene-shell--enter {
+  animation: scene-shell-enter 300ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.scene-shell--exit {
+  animation: scene-shell-exit 180ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.trial-active-layer--enter {
+  animation: persistent-card-enter 220ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.trial-active-layer--exit {
+  animation: persistent-card-exit 180ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.supplied-artwork-stage {
+  animation: supplied-artwork-stage-enter 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.trial-applying-progress {
+  z-index: 8;
+  overflow: visible;
+}
+
+.trial-applying-spinner {
+  z-index: 7;
+  transform-origin: 49.974% 43.426%;
+  animation: trial-applying-spinner-rotate 900ms linear infinite;
+}
+
+.supplied-banner-typography {
+  z-index: 9;
+  pointer-events: none;
+}
+
+.supplied-banner-typography text {
+  font-family: Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  font-style: normal;
+}
+
+.supplied-banner-title {
+  fill: #f1f0f4;
+  font-size: 42px;
+  font-weight: 600;
+}
+
+.supplied-banner-state {
+  fill: #64b5f6;
+  font-size: 28px;
+  font-weight: 500;
+}
+
+.trial-active-title {
+  fill: #f1f0f4;
+  font-size: 30px;
+  font-weight: 500;
+}
+
+.supplied-banner-body,
+.supplied-banner-action {
+  font-size: 28px;
+}
+
+.supplied-banner-body,
+.supplied-banner-detail,
+.supplied-banner-feature-detail {
+  fill: #c7c7c7;
+  font-weight: 400;
+}
+
+.supplied-banner-detail {
+  font-size: 20px;
+}
+
+.supplied-banner-feature-title {
+  fill: #f1f0f4;
+  font-size: 25px;
+  font-weight: 500;
+}
+
+.supplied-banner-feature-detail {
+  font-size: 22px;
+}
+
+.supplied-banner-action {
+  fill: #64b5f6;
+  font-weight: 500;
+}
+
+.supplied-banner-action--muted {
+  fill: #727b87;
+}
+
+.trial-applying-progress__fill {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: trial-applying-progress-fill 2s linear both;
+}
+
+.trial-applying-progress__thumb {
+  transform-box: view-box;
+  transform-origin: center;
+  animation: trial-applying-progress-thumb 2s linear both;
+}
+
+.touch-target {
+  position: absolute;
+  z-index: 10;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  touch-action: manipulation;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.touch-target:disabled {
+  cursor: default;
+  pointer-events: none;
+}
+
+.decorative-touch-layer {
+  position: absolute;
+  z-index: 8;
+  inset: 0;
+  pointer-events: none;
+}
+
+.decorative-touch-target {
+  pointer-events: auto;
+}
+
+.decorative-touch-target--round,
+.decorative-touch-target--pill {
+  border-radius: 999px;
+}
+
+.decorative-touch-target--card {
+  border-radius: calc(28 / 1920 * 100vw);
+  border-radius: calc(28 / 1920 * 100cqw);
+}
+
+.decorative-touch-target--rounded {
+  border-radius: calc(16 / 1920 * 100vw);
+  border-radius: calc(16 / 1920 * 100cqw);
+}
+
+.touch-ripple-boundary {
+  position: absolute;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.touch-ripple {
+  position: absolute;
+  border-radius: 50%;
+  background: rgba(100, 181, 246, 0.28);
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.6);
+  animation: touch-ripple 330ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.trial-accept {
+  left: calc(205 / 1920 * 100%);
+  top: calc(800 / 1080 * 100%);
+  width: calc(205 / 1920 * 100%);
+  height: calc(90 / 1080 * 100%);
+}
+
+.trial-dismiss {
+  left: calc(410 / 1920 * 100%);
+  top: calc(800 / 1080 * 100%);
+  width: calc(110 / 1920 * 100%);
+  height: calc(90 / 1080 * 100%);
+}
+
+.activation-confirm {
+  left: calc(872 / 1920 * 100%);
+  top: calc(920 / 1080 * 100%);
+  width: calc(176 / 1920 * 100%);
+  height: calc(70 / 1080 * 100%);
+}
+
+.trial-active-subscription-button {
+  fill: #e0e9f4;
+}
+
+.trial-active-subscription-action {
+  fill: #25344a;
+  font-size: 18px;
+  font-weight: 400;
+}
+
+.open-navigation {
+  left: calc(759 / 1920 * 100%);
+  top: calc(972 / 1080 * 100%);
+  width: calc(87 / 1920 * 100%);
+  height: calc(87 / 1080 * 100%);
+}
+
+.report-dismiss {
+  z-index: 13;
+  left: calc(458 / 1920 * 100%);
+  top: calc(836 / 1080 * 100%);
+  width: calc(84 / 1920 * 100%);
+  height: calc(44 / 1080 * 100%);
+}
+
+.report-panel-layer {
+  z-index: 11;
+}
+
+.report-panel-layer--enter,
+.driving-report--enter {
+  animation: report-panel-enter 300ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.report-panel-layer--exit,
+.driving-report--exit {
+  animation: report-panel-exit 200ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.user-avatar-icon {
+  position: absolute;
+  z-index: 4;
+  left: calc(1817 / 1920 * 100%);
+  top: calc(30.5 / 1080 * 100%);
+  width: calc(47 / 1920 * 100%);
+  height: calc(47 / 1080 * 100%);
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+
+.driving-report {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.driving-report text {
+  font-family: "Roboto", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  font-style: normal;
+}
+
+.driving-report__title {
+  fill: #f1f0f4;
+  font-size: 42px;
+  font-weight: 600;
+}
+
+.driving-report__subtitle {
+  fill: #c7c7c7;
+  font-size: 28px;
+  font-weight: 400;
+}
+
+.driving-report__summary-label {
+  fill: #c7c7c7;
+  font-size: 24px;
+  font-weight: 400;
+}
+
+.driving-report__summary-value {
+  fill: #f1f0f4;
+  font-size: 38px;
+  font-weight: 600;
+}
+
+.driving-report__section-title {
+  fill: #f1f0f4;
+  font-size: 28px;
+  font-weight: 500;
+}
+
+.driving-report__feature-title {
+  fill: #f1f0f4;
+  font-size: 25px;
+  font-weight: 500;
+}
+
+.driving-report__feature-detail {
+  fill: #c7c7c7;
+  font-size: 22px;
+  font-weight: 400;
+}
+
+.driving-report__subscription-question {
+  fill: #f1f0f4;
+  font-size: 28px;
+  font-weight: 500;
+}
+
+.driving-report__action {
+  fill: #64b5f6;
+  font-size: 28px;
+  font-weight: 500;
+}
+
+.navigation-guidance {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  animation: navigation-guidance-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.navigation-guidance__source-layer,
+.navigation-guidance__values {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.navigation-guidance text {
+  fill: #fff;
+  font-family: Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  font-style: normal;
+  font-weight: 400;
+}
+
+.navigation-guidance__source-distance {
+  font-size: 42px;
+  font-weight: 600 !important;
+}
+
+.navigation-guidance__source-label {
+  fill: #fff;
+  font-size: 28px;
+  font-weight: 400;
+}
+
+.navigation-guidance__source-next-distance {
+  font-size: 28px;
+  font-weight: 400;
+}
+
+.navigation-guidance__source-duration {
+  fill: #5bbf6b !important;
+  font-size: 42px;
+  font-weight: 600 !important;
+}
+
+.navigation-guidance__source-details {
+  fill: #c7c7c7 !important;
+  font-size: 24px;
+}
+
+.safe-default-hun {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.safe-default-hun__card {
+  transform-box: fill-box;
+  transform-origin: top;
+  animation: warning-hun-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.safe-default-hun text {
+  font-family: Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  font-style: normal;
+}
+
+.safe-default-hun__title {
+  fill: #f1f0f4;
+  font-size: 42px;
+  font-weight: 600;
+}
+
+.safe-default-hun__body {
+  fill: #c7c7c7;
+  font-size: 28px;
+  font-weight: 400;
+}
+
+.safe-default-hun__secondary {
+  fill: #c7c7c7;
+  font-size: 24px;
+  font-weight: 400;
+}
+
+.following-distance-danger,
+.icjc-guidance,
+.feature-problem-notification {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+
+
+
+
+.feature-problem-notification {
+  z-index: 7;
+}
+
+.feature-problem-notification__card {
+  transform-box: fill-box;
+  transform-origin: right bottom;
+  animation: warning-hun-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.following-distance-danger__card {
+  position: absolute;
+  inset: 0;
+  transform-box: fill-box;
+  transform-origin: right bottom;
+  animation: warning-hun-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.following-distance-danger__source,
+.following-distance-danger__values,
+.icjc-guidance__source,
+.icjc-guidance__values {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.following-distance-danger__card--exit,
+.safe-default-hun__card--exit {
+  animation: warning-hun-exit 250ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.icjc-guidance__panel {
+  position: absolute;
+  inset: 0;
+  transform-box: fill-box;
+  transform-origin: right top;
+  animation: icjc-guidance-enter 220ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.following-distance-danger text,
+.icjc-guidance text {
+  font-family: Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  font-style: normal;
+}
+
+.following-distance-danger__source-distance {
+  fill: #ff5056;
+  font-family: Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  font-size: 42px;
+  font-weight: 600;
+}
+
+.following-distance-danger__title {
+  fill: #ffffff;
+  font-size: 28px;
+  font-weight: 500;
+}
+
+.following-distance-danger__body {
+  fill: #ffffff;
+  font-size: 24px;
+  font-weight: 400;
+}
+
+.icjc-guidance__source-distance {
+  fill: #fff;
+  font-family: Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  font-size: 42px;
+  font-weight: 600;
+}
+
+.icjc-guidance__source-label {
+  fill: #fff;
+  font-size: 28px;
+  font-weight: 500;
+}
+
+.icjc-guidance__instruction {
+  fill: #c7d6e5;
+  font-size: 24px;
+  font-weight: 400;
+}
+
+.icjc-guidance__toast {
+  fill: #f1f0f4;
+  font-size: 28px;
+  font-weight: 500;
+}
+
+/* IC pass-complete toast drawn in code (the artwork's own toast is cut off). */
+.icjc-guidance__source--no-toast {
+  clip-path: inset(0 0 calc(100% - 560 / 1080 * 100%) 0);
+}
+
+.icjc-guidance__done {
+  animation: icjc-done-enter 260ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.icjc-guidance__done-card {
+  fill: #242c32;
+  stroke: #3a434b;
+  stroke-width: 1.5;
+}
+
+.icjc-guidance__done-badge {
+  fill: #1fa463;
+}
+
+.icjc-guidance__done-check {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@keyframes icjc-done-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.google-map-layer {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+  /* Light placeholder (same as the virtual road's sky) while the map or the 3D
+     view loads, so the panel never flashes black. */
+  background: #e9edf2;
+  transition:
+    left 300ms cubic-bezier(0.2, 0, 0, 1),
+    top 300ms cubic-bezier(0.2, 0, 0, 1),
+    width 300ms cubic-bezier(0.2, 0, 0, 1),
+    height 300ms cubic-bezier(0.2, 0, 0, 1),
+    border-radius 300ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Required by the OpenStreetMap data license (ODbL) for the OSRM route.
+   Styled like Google's own attribution line so the bottom-right row reads
+   as one continuous strip. */
+.osm-attribution {
+  margin-bottom: 0;
+  padding: 0 6px;
+  background: rgba(245, 245, 245, 0.7);
+  color: #000;
+  font: 10px/14px Roboto, Arial, sans-serif;
+}
+
+.osm-attribution a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.google-map-layer--home {
+  left: calc(583 / 1920 * 100%);
+  top: calc(124 / 1080 * 100%);
+  width: calc(1280 / 1920 * 100%);
+  height: calc(820 / 1080 * 100%);
+  border-radius: calc(62 / 1920 * 100vw);
+  border-radius: calc(62 / 1920 * 100cqw);
+}
+
+.google-map-layer--driving {
+  left: 0;
+  top: calc(108 / 1080 * 100%);
+  width: 100%;
+  height: calc(843 / 1080 * 100%);
+  border-radius: 0;
+}
+
+.google-map-layer--overview {
+  left: 0;
+  top: calc(108 / 1080 * 100%);
+  width: 100%;
+  height: calc(843 / 1080 * 100%);
+  border-radius: 0;
+}
+
+.google-map-layer--destination {
+  left: 0;
+  top: calc(108 / 1080 * 100%);
+  width: 100%;
+  height: calc(843 / 1080 * 100%);
+  border-radius: 0;
+}
+
+.map-overview-search {
+  position: absolute;
+  z-index: 3;
+  /* Source search bounds are (611, 163); align them exactly with the former
+     direction-panel top-left at (128, 130). */
+  left: calc(-483 / 1920 * 100%);
+  top: calc(-33 / 1080 * 100%);
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+
+.map-overview-search--enter {
+  animation: map-overview-search-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@keyframes dialog-scrim-enter {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dialog-scrim-exit {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes trial-dialog-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes trial-dialog-exit {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+@keyframes scene-shell-enter {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes scene-shell-exit {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes supplied-artwork-stage-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes persistent-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes persistent-card-exit {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+}
+
+@keyframes navigation-guidance-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-32px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes map-overview-search-enter {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes icjc-guidance-enter {
+  from {
+    opacity: 0;
+    transform: scaleX(0.94);
+  }
+
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes report-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes report-panel-exit {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+
+@keyframes warning-hun-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-48px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes warning-hun-exit {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-48px);
+  }
+}
+
+@keyframes touch-ripple {
+  from {
+    opacity: 0.65;
+    transform: translate(-50%, -50%) scale(0.6);
+  }
+
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes trial-applying-progress-fill {
+  from {
+    transform: scaleX(0);
+  }
+
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes trial-applying-progress-thumb {
+  from {
+    transform: translateX(0);
+  }
+
+  to {
+    transform: translateX(680px);
+  }
+}
+
+@keyframes trial-applying-spinner-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dialog-scrim--enter,
+  .dialog-scrim--exit,
+  .trial-dialog-layer--enter,
+  .trial-dialog-layer--exit,
+  .scene-shell--enter,
+  .scene-shell--exit,
+  .trial-active-layer--enter,
+  .trial-active-layer--exit,
+  .report-panel-layer--enter,
+  .report-panel-layer--exit,
+  .driving-report--enter,
+  .driving-report--exit,
+  .navigation-guidance,
+  .map-overview-search--enter,
+  .icjc-guidance__panel,
+  .trial-applying-progress__fill,
+  .trial-applying-progress__thumb,
+  .trial-applying-spinner,
+  .following-distance-danger__card,
+  .safe-default-hun__card {
+    animation-duration: 1ms;
+  }
+
+  .google-map-layer {
+    transition-duration: 1ms;
+  }
+}
+
+
+/* 3D driving view (Drive3DLayer). Sits exactly over the driving map area,
+   above the 2D map (same z-index, later in the DOM) and below the IVI shell
+   and guidance overlays. Hidden until the 3D map has settled, so the 2D map
+   stays visible as a fallback. */
+.drive-3d-layer {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: calc(108 / 1080 * 100%);
+  width: 100%;
+  height: calc(843 / 1080 * 100%);
+  overflow: hidden;
+  /* Same box animation as the 2D map when the drive starts. */
+  transition:
+    left 300ms cubic-bezier(0.2, 0, 0, 1),
+    top 300ms cubic-bezier(0.2, 0, 0, 1),
+    width 300ms cubic-bezier(0.2, 0, 0, 1),
+    height 300ms cubic-bezier(0.2, 0, 0, 1),
+    border-radius 300ms cubic-bezier(0.2, 0, 0, 1);
+  /* Map-coloured placeholder while the 3D map settles; the 2D map below is
+     hidden during driving, so nothing from it shows through. */
+  background: #e5e3df;
+  pointer-events: none;
+}
+
+.drive-3d-layer--failed {
+  display: none;
+}
+
+/* Before the drive: the stopped 3D view sits in the home map panel. While it
+   loads, the 2D home map below stays visible instead of a grey placeholder. */
+.drive-3d-layer--home {
+  left: calc(583 / 1920 * 100%);
+  top: calc(124 / 1080 * 100%);
+  width: calc(1280 / 1920 * 100%);
+  height: calc(820 / 1080 * 100%);
+  border-radius: calc(62 / 1920 * 100vw);
+  border-radius: calc(62 / 1920 * 100cqw);
+}
+
+.drive-3d-layer--home.drive-3d-layer--loading {
+  background: transparent;
+}
+
+.drive-3d-stage {
+  opacity: 0;
+  transition: opacity 300ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.drive-3d-layer--ready .drive-3d-stage {
+  opacity: 1;
+}
+
+/* 2D map while the 3D driving view covers it (it keeps running the route
+   playback for guidance/IC-JC/report, but must never be seen). */
+.google-map-layer--suspended {
+  visibility: hidden;
+}
+
+/* Fixed design stage (size set inline from config/drive-3d.json), scaled to
+   the layer width by Drive3DLayer. */
+.drive-3d-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  transform-origin: 0 0;
+  background: #e5e3df;
+}
+
+.drive-3d-map,
+.drive-3d-cars {
+  position: absolute;
+  inset: 0;
+}
+
+.drive-3d-cars {
+  overflow: hidden;
+}
+
+.drive-3d-car {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  opacity: 0;
+  will-change: transform, opacity;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* Soft distance haze toward the horizon. */
+/* Virtual road canvas (drawn instead of the map), sized to the design stage. */
+.drive-3d-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.drive-3d-haze {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 32%;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(236, 238, 242, 0.95), rgba(236, 238, 242, 0));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drive-3d-stage {
+    transition-duration: 1ms;
+  }
+}
+
+/* 2026-10-13-r2 전달본에서 가져온 안내 카드 스타일. 현재는 전방 안전거리 카드(FollowingDistanceDanger)만 사용한다. */
+/* Notification cards (following distance, IC/JC, feature problem, Safe
+   Default). One shared look, sized in design pixels of the 1920x1080 scene
+   (--u = one design pixel); data-tone picks the accent colour. */
+.hun-layer {
+  --u: calc(min(100vw, 100vh * 16 / 9) / 1920);
+  font-family: Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+}
+
+/* Custom properties are not validated, so the scene-box unit is set only
+   where container units exist (A/B half screens need it). */
+@supports (width: 1cqw) {
+  .hun-layer {
+    --u: calc(100cqw / 1920);
+  }
+}
+
+.hun-card {
+  --accent: #3d7bf0;
+  --accent-glow: rgba(61, 123, 240, 0.34);
+  --accent-line: rgba(61, 123, 240, 0.6);
+  --accent-wash: rgba(61, 123, 240, 0.24);
+  --accent-soft: rgba(61, 123, 240, 0.2);
+  position: absolute;
+  padding: calc(28 * var(--u)) calc(32 * var(--u)) calc(28 * var(--u));
+  overflow: hidden;
+  border: calc(1.5 * var(--u)) solid var(--accent-line);
+  border-radius: calc(30 * var(--u));
+  color: #fff;
+  background:
+    radial-gradient(120% 140% at 0% 0%, var(--accent-wash), transparent 62%),
+    linear-gradient(160deg, rgba(36, 38, 40, 0.97), rgba(22, 23, 25, 0.97));
+  box-shadow:
+    0 calc(20 * var(--u)) calc(54 * var(--u)) rgba(0, 0, 0, 0.5),
+    0 0 calc(46 * var(--u)) var(--accent-glow);
+  animation: hun-card-enter 340ms cubic-bezier(0.2, 0, 0, 1) both;
+  transition: border-color 250ms, box-shadow 250ms;
+}
+
+.hun-card[data-tone="danger"] {
+  --accent: #f0383a;
+  --accent-glow: rgba(240, 56, 58, 0.42);
+  --accent-line: rgba(240, 56, 58, 0.6);
+  --accent-wash: rgba(240, 56, 58, 0.24);
+  --accent-soft: rgba(240, 56, 58, 0.2);
+}
+
+.hun-card[data-tone="caution"] {
+  --accent: #f5a524;
+  --accent-glow: rgba(245, 165, 36, 0.36);
+  --accent-line: rgba(245, 165, 36, 0.6);
+  --accent-wash: rgba(245, 165, 36, 0.24);
+  --accent-soft: rgba(245, 165, 36, 0.2);
+}
+
+.hun-card[data-tone="success"] {
+  --accent: #2fbf71;
+  --accent-glow: rgba(47, 191, 113, 0.32);
+  --accent-line: rgba(47, 191, 113, 0.6);
+  --accent-wash: rgba(47, 191, 113, 0.24);
+  --accent-soft: rgba(47, 191, 113, 0.2);
+}
+
+.hun-card[data-tone="danger"][data-pulse="true"] {
+  animation:
+    hun-card-enter 340ms cubic-bezier(0.2, 0, 0, 1) both,
+    hun-card-pulse 1.2s ease-in-out 340ms infinite;
+}
+
+.hun-card--dock-right {
+  right: calc(18 * var(--u));
+  bottom: calc(145 * var(--u));
+  width: calc(680 * var(--u));
+  transform-origin: right bottom;
+}
+
+.hun-card--dock-left {
+  left: calc(117 * var(--u));
+  top: calc(137 * var(--u));
+  width: calc(641 * var(--u));
+  transform-origin: left top;
+}
+
+.hun-card--center {
+  left: calc(380 * var(--u));
+  top: calc(340 * var(--u));
+  width: calc(1160 * var(--u));
+  transform-origin: center top;
+}
+
+.hun-card.hun-card--exit {
+  animation: hun-card-exit 250ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.hun-card__head {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  column-gap: calc(24 * var(--u));
+}
+
+.hun-card__badge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(88 * var(--u));
+  height: calc(88 * var(--u));
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 calc(2 * var(--u)) var(--accent-line);
+}
+
+.hun-card__badge svg {
+  width: calc(46 * var(--u));
+  height: calc(46 * var(--u));
+}
+
+.hun-card__badge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: calc(2 * var(--u)) solid var(--accent);
+  animation: hun-card-ring 1.4s ease-out infinite;
+}
+
+.hun-card__copy {
+  display: grid;
+  gap: calc(4 * var(--u));
+  min-width: 0;
+}
+
+.hun-card__tag {
+  color: var(--accent);
+  font-size: calc(20 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.hun-card__title {
+  font-size: calc(33 * var(--u));
+  font-weight: 700;
+  line-height: 1.18;
+  word-break: keep-all;
+}
+
+.hun-card__text {
+  color: #c9cdd2;
+  font-size: calc(22 * var(--u));
+  font-weight: 400;
+  line-height: 1.35;
+  word-break: keep-all;
+}
+
+.hun-card__value {
+  display: grid;
+  justify-items: end;
+  gap: calc(2 * var(--u));
+}
+
+.hun-card__value-text {
+  min-width: 2.2ch;
+  color: var(--accent);
+  font-size: calc(62 * var(--u));
+  font-weight: 700;
+  line-height: 1;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hun-card__value-label {
+  color: #9aa0a6;
+  font-size: calc(18 * var(--u));
+}
+
+.hun-card__note {
+  margin: calc(22 * var(--u)) 0 0;
+  padding: calc(14 * var(--u)) calc(20 * var(--u));
+  border-radius: calc(16 * var(--u));
+  color: #dfe3e7;
+  font-size: calc(21 * var(--u));
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.hun-card__note b {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.hun-card__timer {
+  height: calc(7 * var(--u));
+  margin: calc(24 * var(--u)) calc(-32 * var(--u)) calc(-28 * var(--u));
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.hun-card__timer i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  animation: hun-card-timer var(--display-ms, 9000ms) linear both;
+}
+
+/* Three-step following-distance track. */
+.hun-steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: calc(10 * var(--u));
+  margin: calc(24 * var(--u)) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hun-step {
+  --c: #3d7bf0;
+  --c-glow: rgba(61, 123, 240, 0.6);
+  display: grid;
+  gap: calc(2 * var(--u));
+  padding: calc(12 * var(--u)) 0 calc(10 * var(--u));
+  border-radius: calc(16 * var(--u));
+  color: #8a9097;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.06);
+  transition: background 250ms, color 250ms, box-shadow 250ms;
+}
+
+.hun-step[data-step="caution"] {
+  --c: #f5a524;
+  --c-glow: rgba(245, 165, 36, 0.6);
+}
+
+.hun-step[data-step="danger"] {
+  --c: #f0383a;
+  --c-glow: rgba(240, 56, 58, 0.6);
+}
+
+.hun-step span {
+  font-size: calc(24 * var(--u));
+  font-weight: 700;
+}
+
+.hun-step small {
+  font-size: calc(16 * var(--u));
+  opacity: 0.85;
+}
+
+.hun-step--active {
+  color: #fff;
+  background: var(--c);
+  box-shadow: 0 0 calc(26 * var(--u)) var(--c-glow);
+}
+
+/* Lane strip: the lane to take is highlighted. */
+.hun-lanes {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: calc(10 * var(--u));
+  margin: calc(22 * var(--u)) 0 0;
+}
+
+.hun-lane {
+  display: grid;
+  place-items: center;
+  height: calc(76 * var(--u));
+  border-radius: calc(16 * var(--u));
+  color: #7f8790;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.hun-lane svg {
+  width: calc(40 * var(--u));
+  height: calc(46 * var(--u));
+}
+
+.hun-lane--target {
+  color: #fff;
+  background: var(--accent);
+  box-shadow: 0 0 calc(26 * var(--u)) var(--accent-glow);
+}
+
+@keyframes hun-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(calc(26 * var(--u))) scale(0.96);
+  }
+}
+
+@keyframes hun-card-exit {
+  to {
+    opacity: 0;
+    transform: translateY(calc(20 * var(--u))) scale(0.97);
+  }
+}
+
+@keyframes hun-card-pulse {
+  50% {
+    box-shadow:
+      0 calc(20 * var(--u)) calc(54 * var(--u)) rgba(0, 0, 0, 0.5),
+      0 0 calc(72 * var(--u)) rgba(240, 56, 58, 0.7);
+  }
+}
+
+@keyframes hun-card-ring {
+  from {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+}
+
+@keyframes hun-card-timer {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hun-card,
+  .hun-card[data-tone="danger"][data-pulse="true"] {
+    animation: hun-card-enter 1ms both;
+  }
+
+  .hun-card__badge::after,
+  .hun-card__timer i {
+    animation: none;
+  }
+}
+
+/* Top-left turn banner drawn in code (RouteBanner): one banner for the whole
+   drive, fixed font sizes; only its contents change. */
+.route-banner {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  animation: navigation-guidance-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.route-banner__svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.route-banner__card {
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.28));
+}
+
+.route-banner__top {
+  transition: fill 300ms ease;
+}
+
+.route-banner text {
+  font-family: Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  font-style: normal;
+  fill: #fff;
+}
+
+.route-banner__distance {
+  font-size: 42px;
+  font-weight: 600;
+}
+
+.route-banner__label {
+  font-size: 28px;
+  font-weight: 500;
+}
+
+.route-banner__instruction {
+  fill: #c7d6e5 !important;
+  font-size: 22px;
+  font-weight: 400;
+}
+
+.route-banner__next {
+  font-size: 28px;
+  font-weight: 400;
+}
+

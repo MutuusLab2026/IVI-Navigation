@@ -1,0 +1,5 @@
+{
+  "osrmBaseUrl": "https://router.project-osrm.org",
+  "profile": "driving",
+  "routeColor": "#4285f4"
+}

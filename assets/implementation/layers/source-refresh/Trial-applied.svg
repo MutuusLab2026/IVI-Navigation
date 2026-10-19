@@ -1,0 +1,185 @@
+<svg width="1920" height="1080" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g clip-path="url(#clip0_613_12455)">
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<g filter="url(#filter2_d_613_12455)">
+<rect x="440" y="80" width="1040" height="930" rx="16" fill="#1F2123" shape-rendering="crispEdges" />
+<rect x="440.5" y="80.5" width="1039" height="929" rx="15.5" stroke="#1A202C" shape-rendering="crispEdges" />
+<rect x="921.5" y="170" width="77" height="77" rx="38.5" fill="#64B5F6" />
+<path d="M974.973 260.517C975.676 261.206 975.676 262.323 974.973 263.013L958.173 279.483C957.47 280.172 956.33 280.172 955.627 279.483L946.027 270.071C945.324 269.382 945.324 268.265 946.027 267.576C946.73 266.887 947.87 266.887 948.573 267.576L956.9 275.74L972.427 260.517C973.13 259.828 974.27 259.828 974.973 260.517Z" fill-rule="evenodd" clip-rule="evenodd" fill="white" transform="translate(0 -61)" />
+
+
+<path d="M586 430H1334C1342.84 430 1350 437.163 1350 446V549C1350 557.837 1342.84 565 1334 565H586C577.163 565 570 557.837 570 549V446C570 437.163 577.163 430 586 430Z" fill="#303031" />
+
+
+<rect x="1165.5" y="494" width="39" height="39" rx="19.5" fill="#64B5F6" transform="translate(85 -14)" />
+<path d="M1192.72 508.758C1193.09 509.103 1193.09 509.662 1192.72 510.006L1183.76 518.242C1183.38 518.586 1182.78 518.586 1182.4 518.242L1177.28 513.536C1176.91 513.191 1176.91 512.632 1177.28 512.288C1177.66 511.943 1178.26 511.943 1178.64 512.288L1183.08 516.37L1191.36 508.758C1191.74 508.414 1192.34 508.414 1192.72 508.758Z" fill-rule="evenodd" clip-rule="evenodd" fill="white" transform="translate(85 -14)" />
+<rect width="780" height="135" fill="#303031" x="570" y="590" rx="12" />
+
+
+<rect x="1165.5" y="614" width="39" height="39" rx="19.5" fill="#64B5F6" transform="translate(85 21)" />
+<path d="M1192.72 628.758C1193.09 629.103 1193.09 629.662 1192.72 630.006L1183.76 638.242C1183.38 638.586 1182.78 638.586 1182.4 638.242L1177.28 633.536C1176.91 633.191 1176.91 632.632 1177.28 632.288C1177.66 631.943 1178.26 631.943 1178.64 632.288L1183.08 636.37L1191.36 628.758C1191.74 628.414 1192.34 628.414 1192.72 628.758Z" fill-rule="evenodd" clip-rule="evenodd" fill="white" transform="translate(85 21)" />
+<path d="M586 750H1334C1342.84 750 1350 757.163 1350 766V869C1350 877.837 1342.84 885 1334 885H586C577.163 885 570 877.837 570 869V766C570 757.163 577.163 750 586 750Z" fill="#303031" />
+
+
+<rect x="1165.5" y="734" width="39" height="39" rx="19.5" fill="#64B5F6" transform="translate(85 56)" />
+<path d="M1192.72 748.758C1193.09 749.103 1193.09 749.662 1192.72 750.006L1183.76 758.242C1183.38 758.586 1182.78 758.586 1182.4 758.242L1177.28 753.536C1176.91 753.191 1176.91 752.632 1177.28 752.288C1177.66 751.943 1178.26 751.943 1178.64 752.288L1183.08 756.37L1191.36 748.758C1191.74 748.414 1192.34 748.414 1192.72 748.758Z" fill-rule="evenodd" clip-rule="evenodd" fill="white" transform="translate(85 56)" />
+
+</g>
+</g>
+<defs>
+
+
+
+
+
+
+<filter id="filter2_d_613_12455" x="436" y="78" width="1056" height="946" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix" />
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha" />
+<feOffset dx="4" dy="6" />
+<feGaussianBlur stdDeviation="4" />
+<feComposite in2="hardAlpha" operator="out" />
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.32 0" />
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_613_12455" />
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_613_12455" result="shape" />
+</filter>
+<clipPath id="clip0_613_12455">
+<rect width="1920" height="1080" fill="white" />
+</clipPath>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+</defs>
+</svg>

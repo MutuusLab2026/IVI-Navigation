@@ -1,0 +1,23 @@
+<svg width="701" height="214" viewBox="0 0 701 214" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g filter="url(#notification-shadow)">
+    <rect width="677" height="190" rx="13" fill="#3674E0" shape-rendering="crispEdges"/>
+    <rect x="16" y="54" width="645" height="70" rx="12" fill="#E0E9F4" fill-opacity="0.12"/>
+    <text x="16" y="38" fill="#FFFFFF" font-family="Roboto, Noto Sans KR, Noto Sans CJK KR, sans-serif" font-size="24" font-weight="600" letter-spacing="0.1">SAFETY ALERT</text>
+    <text x="338.5" y="99" text-anchor="middle" font-family="Roboto, Noto Sans KR, Noto Sans CJK KR, sans-serif" font-size="28" font-weight="500" letter-spacing="-0.5">
+      <tspan fill="#FFFFFF">전방 안전거리 3단계 </tspan><tspan fill="#FFCC00">기능 이상</tspan>
+    </text>
+    <text x="338.5" y="164" text-anchor="middle" fill="#FFFFFF" font-family="Roboto, Noto Sans KR, Noto Sans CJK KR, sans-serif" font-size="24" font-weight="400" letter-spacing="-0.15">안전을 위해 가까운 안전한 곳에 차량을 정차해 주세요.</text>
+  </g>
+  <defs>
+    <filter id="notification-shadow" x="0" y="0" width="701" height="214" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset dx="12" dy="12"/>
+      <feGaussianBlur stdDeviation="6"/>
+      <feComposite in2="hardAlpha" operator="out"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0"/>
+      <feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow" result="shape"/>
+    </filter>
+  </defs>
+</svg>

@@ -1,0 +1,977 @@
+import { importLibrary } from "@googlemaps/js-api-loader";
+import { useEffect, useRef, useState } from "react";
+import {
+  AmbientLight,
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DoubleSide,
+  DirectionalLight,
+  Fog,
+  Group,
+  HemisphereLight,
+  InstancedMesh,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshLambertMaterial,
+  Object3D,
+  PerspectiveCamera,
+  Scene,
+  ShaderMaterial,
+  Vector4,
+  WebGLRenderer,
+} from "three";
+import drive3d from "../config/drive-3d.json";
+import vehicleIconUrl from "../assets/source/car-transparent.png?url";
+import navigationPuckUrl from "../assets/implementation/icons/Navigation-puck.svg?url";
+// Same car seen slightly from its right side (for cars to the ego's left) and
+// the mirrored image (cars to the ego's right).
+import vehicleAngledUrl from "../assets/source/car-navigation-angled.png?url";
+import vehicleAngledMirroredUrl from "../assets/source/car-navigation-angled-mirrored.png?url";
+import type { NavigationGuidanceData } from "./navigationGuidanceModel";
+import {
+  courseHeadingDeg,
+  buildGuidance3d,
+  laneLateralMeters,
+  createTraffic,
+  afterExitWidening,
+  egoLateralMeters,
+  egoLaneAt,
+  poseAtLateral,
+  pullOverOffsetMeters,
+  leadCarTargetRel,
+  brakingAt,
+  distanceAtSeconds,
+  secondsAtDistance,
+  trafficVisibilityAfterExit,
+  distanceStageFor,
+  fromLocal,
+  pointAlongCourse,
+  poseAt,
+  stepTraffic,
+  trafficOpacity,
+  type GroundPose,
+  type LatLng,
+} from "./drive3dModel";
+import { createAttributionControl } from "./GoogleMapLayer";
+import { buildCity2d } from "./map2dCity";
+import {
+  configureGoogleMaps,
+  googleMapId,
+  googleMapId3d,
+  googleMapsApiKey,
+} from "./googleMapsLoader";
+
+type Drive3DLayerProps = {
+  // Changing this restarts the drive.
+  playbackKey: string;
+  // Scenario time (ms) at which this playback starts, for the lead-car script.
+  playbackStartMs: number;
+  // The following-distance alert is currently shown.
+  followingAlertActive: boolean;
+  // The IC/JC guidance is shown (starts the lane change if it has not yet).
+  icjcActive: boolean;
+  // Scenario time (ms) at which the drive stops moving (end of the drive).
+  playbackEndMs: number;
+  // Scenario callbacks; the 3D drive is the source of the banner values,
+  // report progress, the IC/JC approach and the arrival.
+  onGuidanceChange?: (guidance: NavigationGuidanceData) => void;
+  onProgressChange?: (progress: { durationSeconds: number; distanceMeters: number }) => void;
+  onIcjcApproach?: () => void;
+  onPlaybackStop?: (result: { durationSeconds: number; distanceMeters: number }) => void;
+  // Called once, `stopOnNotice.killAfterStopSeconds` after the car has stopped
+  // for the feature-problem notice.
+  onStoppedForNotice?: () => void;
+  onStatusChange?: (status: Drive3DStatus) => void;
+  // While true the car and traffic stand still: before the drive starts (home,
+  // trial offer/activation screens) at the start position, and after it ends
+  // (destination, Kill notice, report) where it stopped. When this turns false
+  // the same view starts (or resumes) driving without reloading.
+  paused?: boolean;
+  // Feature-problem notice shown: the car stops a few seconds later and stays
+  // stopped in the 3D view (latched for this drive).
+  stopRequested?: boolean;
+  // "home": the rounded map panel of the home screen; "driving": the full-width
+  // driving map area.
+  layout?: "home" | "driving";
+  // "3d": the 3D driving view; "2d": the same drive as a top-down 2D navigation
+  // map (A/B view A): city blocks, the route line and the navigation puck at
+  // the centre, heading-up, no cars.
+  view?: "3d" | "2d";
+};
+
+// "loading": the 3D area shows a plain map-coloured background (the 2D map is
+// hidden); "ready": the 3D view is shown; "failed": no WebGL vector map, the
+// caller falls back to the 2D map.
+export type Drive3DStatus = "loading" | "ready" | "failed";
+
+const { stage, vehicle, laneHighlight, virtualRoad, map2d } = drive3d;
+// 2D map scale in stage pixels (the stage is scaled to the 1920-wide scene).
+const map2dMetersPerStagePx = map2d.metersPerDesignPx * 1920 / stage.width;
+
+// Virtual road surface (drawn instead of a map): ground, highway lanes, the
+// exit ramp that splits off to the right, and the lane markings, all built
+// from the same lane/exit geometry the cars follow, in the fixed metric frame
+// around the course start.
+function buildVirtualRoad(origin: LatLng, view: "3d" | "2d") {
+  const group = new Group();
+  const { colors } = virtualRoad;
+  const laneWidth = drive3d.lanes.widthMeters;
+  // Starts well behind the start position, so the stopped car on the home
+  // screen also has road behind it.
+  const from = -400;
+  const to = virtualRoad.lengthMeters;
+  const material = (color: string) => new MeshBasicMaterial({ color, side: DoubleSide });
+  const strip = (
+    a: number,
+    b: number,
+    left: (d: number) => number,
+    right: (d: number) => number,
+    z: number,
+    color: string,
+    step = 2,
+  ) => {
+    const positions: number[] = [];
+    const index: number[] = [];
+    const count = Math.max(1, Math.ceil((b - a) / step));
+    for (let i = 0; i <= count; i++) {
+      const d = Math.min(b, a + i * step);
+      const l = poseAtLateral(d, left(d), origin);
+      const r = poseAtLateral(d, right(d), origin);
+      positions.push(l.x, l.y, z, r.x, r.y, z);
+      if (i < count) {
+        const k = i * 2;
+        index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+      }
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+    geometry.setIndex(index);
+    return new Mesh(geometry, material(color));
+  };
+  // Markings a bit wider on the 2D map so they read at map scale.
+  const half = (view === "2d" ? map2d.lineWidthMeters : virtualRoad.lineWidthMeters) / 2;
+  const line = (a: number, b: number, at: (d: number) => number, z = 0.02) =>
+    strip(a, b, (d) => at(d) - half, (d) => at(d) + half, z, colors.line);
+  const dashed = (at: (d: number) => number, start = from) => {
+    const positions: number[] = [];
+    const index: number[] = [];
+    for (let s = start; s < to; s += virtualRoad.dashMeters + virtualRoad.gapMeters) {
+      const e = s + virtualRoad.dashMeters;
+      const k = positions.length / 3;
+      for (const d of [s, e]) {
+        const l = poseAtLateral(d, at(d) - half, origin);
+        const r = poseAtLateral(d, at(d) + half, origin);
+        positions.push(l.x, l.y, 0.02, r.x, r.y, 0.02);
+      }
+      index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+    geometry.setIndex(index);
+    return new Mesh(geometry, material(colors.line));
+  };
+
+  const highwayLeft = (d: number) => laneLateralMeters(d, drive3d.lanes.leftmostLane) - laneWidth / 2;
+  const highwayRight = (d: number) => laneLateralMeters(d, drive3d.lanes.rightmostLane) + laneWidth / 2;
+  const rampCentre = (d: number) => egoLateralMeters(d, drive3d.laneChange.toLane, true);
+  const exitStart = drive3d.exit.startMeters;
+  // Where the ramp lane has fully left the highway (its left edge clears the
+  // highway's right edge): the gore starts here.
+  let goreStart = exitStart;
+  while (goreStart < to && rampCentre(goreStart) - laneWidth / 2 < highwayRight(goreStart)) goreStart += 1;
+
+  const shoulder = virtualRoad.shoulderMeters;
+  // After the exit: extra lanes open on the left of the ramp (the ego stays in
+  // the right lane) and a wide paved shoulder on its right, for pulling over.
+  const { afterExit } = drive3d;
+  const rampLeft = (d: number) =>
+    rampCentre(d) - laneWidth / 2 - afterExit.extraLanesLeft * laneWidth * afterExitWidening(d);
+  const rampRight = (d: number) => rampCentre(d) + laneWidth / 2;
+  const rampShoulder = (d: number) => shoulder + (afterExit.shoulderMeters - shoulder) * afterExitWidening(d);
+  const widened = afterExit.widenFromMeters + afterExit.widenOverMeters;
+  group.add(strip(from - 300, to + 300, () => -400, () => 400, -0.05, view === "2d" ? map2d.colors.land : colors.ground, 50));
+  group.add(strip(from, to, (d) => highwayLeft(d) - shoulder, (d) => highwayRight(d) + shoulder, 0, colors.road));
+  group.add(strip(exitStart, to, (d) => rampLeft(d) - shoulder, (d) => rampRight(d) + rampShoulder(d), 0.005, colors.road));
+  group.add(line(from, to, highwayLeft));
+  group.add(line(from, to, highwayRight));
+  group.add(line(exitStart, to, rampRight));
+  if (goreStart < to) group.add(line(goreStart, to, rampLeft));
+  for (let lane = drive3d.lanes.leftmostLane; lane < drive3d.lanes.rightmostLane; lane++) {
+    group.add(dashed((d) => laneLateralMeters(d, lane) + laneWidth / 2));
+  }
+  for (let k = 1; k <= afterExit.extraLanesLeft; k++) {
+    group.add(dashed((d) => rampCentre(d) + laneWidth / 2 - k * laneWidth, widened));
+  }
+  const leftEdge = (d: number) => highwayLeft(d) - shoulder;
+  const rightEdge = (d: number) =>
+    d >= exitStart ? Math.max(highwayRight(d) + shoulder, rampRight(d) + rampShoulder(d)) : highwayRight(d) + shoulder;
+  group.add(view === "2d"
+    ? buildCity2d(origin, leftEdge, rightEdge, from, to)
+    : buildRoadsideBuildings(origin, leftEdge, rightEdge));
+  return group;
+}
+
+// Same seed every time, so the buildings are always in the same places.
+function mulberry32(seed: number) {
+  let value = seed;
+  return () => {
+    value |= 0;
+    value = (value + 0x6d2b79f5) | 0;
+    let t = Math.imul(value ^ (value >>> 15), 1 | value);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Low-poly blocks on both sides of the road (as in the earlier 3D test view):
+// random footprint, height and setback, light grey-blue shades, kept clear of
+// the highway and of the exit ramp on the right.
+function buildRoadsideBuildings(origin: LatLng, leftEdge: (d: number) => number, rightEdge: (d: number) => number) {
+  const { buildings } = virtualRoad;
+  const random = mulberry32(buildings.seed);
+  const blocks: { d: number; lateral: number; w: number; depth: number; h: number; shade: number }[] = [];
+  for (let d = -380; d < virtualRoad.lengthMeters; d += buildings.spacingMeters + random() * buildings.spacingJitterMeters) {
+    for (const side of [-1, 1]) {
+      const w = 10 + random() * 16;
+      const depth = 10 + random() * 16;
+      const h = buildings.minHeightMeters + random() * random() * buildings.extraHeightMeters;
+      const setback = buildings.minSetbackMeters + random() * buildings.setbackJitterMeters;
+      // Keep the whole footprint clear of the road edge along its length.
+      const edge = side < 0
+        ? Math.min(leftEdge(d - depth / 2), leftEdge(d + depth / 2))
+        : Math.max(rightEdge(d - depth / 2), rightEdge(d + depth / 2));
+      const lateral = side < 0 ? edge - setback - w / 2 : edge + setback + w / 2;
+      blocks.push({ d, lateral, w, depth, h, shade: 0.6 + random() * 0.16 });
+    }
+  }
+  const mesh = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshLambertMaterial({ color: 0xffffff }), blocks.length);
+  const dummy = new Object3D();
+  const color = new Color();
+  blocks.forEach((block, index) => {
+    const pose = poseAtLateral(block.d, block.lateral, origin);
+    dummy.position.set(pose.x, pose.y, block.h / 2);
+    dummy.rotation.set(0, 0, -pose.headingRad);
+    dummy.scale.set(block.w, block.depth, block.h);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(index, dummy.matrix);
+    color.setRGB(block.shade, block.shade + 0.01, block.shade + 0.03);
+    mesh.setColorAt(index, color);
+  });
+  return mesh;
+}
+
+async function loadImage(url: string) {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  return image;
+}
+
+// The source icon is large; bake one downscaled colour copy and one grey copy
+// once, instead of scaling/filtering the full-size image every frame.
+function bakeSprite(image: HTMLImageElement, gray?: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = vehicle.spriteWidthPx;
+  canvas.height = Math.round(vehicle.spriteWidthPx * image.naturalHeight / image.naturalWidth);
+  const context = canvas.getContext("2d")!;
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  if (gray !== undefined) {
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    const d = pixels.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const y = Math.min(255, (0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]) * gray);
+      d[i] = d[i + 1] = d[i + 2] = y;
+    }
+    context.putImageData(pixels, 0, 0);
+  }
+  return canvas.toDataURL("image/png");
+}
+
+function createSprite(parent: HTMLElement, src: string) {
+  const img = document.createElement("img");
+  img.src = src;
+  img.alt = "";
+  img.draggable = false;
+  img.className = "drive-3d-car";
+  parent.append(img);
+  return img;
+}
+
+// Ego-lane highlight: a ribbon on the road surface that fades out ahead. On the
+// 2D map it is the solid route line instead (fixed colour, no fade).
+function createLaneRibbon(view: "3d" | "2d") {
+  const solid = view === "2d";
+  const aheadMeters = solid ? map2d.route.aheadMeters : laneHighlight.aheadMeters;
+  const halfWidthMeters = solid ? map2d.route.widthMeters / 2 : laneHighlight.halfWidthMeters;
+  const step = 2.5;
+  const count = Math.ceil(aheadMeters / step) + 1;
+  const positions = new Float32Array(count * 6);
+  const alpha = new Float32Array(count * 2);
+  const index: number[] = [];
+  for (let i = 0; i < count - 1; i++) {
+    const a = i * 2;
+    index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    alpha[i * 2] = alpha[i * 2 + 1] = solid ? 1 : laneHighlight.maxOpacity * (1 - t) * Math.min(1, i / 3);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  geometry.setAttribute("alpha", new BufferAttribute(alpha, 1));
+  geometry.setIndex(index);
+  // The 2D route line is a plain solid colour (same colour handling as the
+  // road meshes, so it matches the map style exactly).
+  const mesh = new Mesh(geometry, solid ? new MeshBasicMaterial({
+    color: map2d.route.color,
+    side: DoubleSide,
+  }) : new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    uniforms: {
+      color: { value: new Color(laneHighlight.color) },
+      opacityScale: { value: 1 },
+    },
+    vertexShader:
+      "attribute float alpha; varying float vA; void main(){ vA = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+    fragmentShader:
+      "uniform vec3 color; uniform float opacityScale; varying float vA; void main(){ gl_FragColor = vec4(color, vA * opacityScale); }",
+  }));
+  // `lateralAt` gives the planned lateral position of the route at a distance
+  // along the course, so the highlight can bend into the exit lane ahead.
+  const update = (
+    fromDistance: number,
+    lateralAt: (distanceMeters: number) => number,
+    anchor: { lat: number; lng: number },
+  ) => {
+    for (let i = 0; i < count; i++) {
+      const d = fromDistance + i * step;
+      const p = poseAtLateral(d, lateralAt(d), anchor);
+      const rx = Math.cos(p.headingRad) * halfWidthMeters;
+      const ry = -Math.sin(p.headingRad) * halfWidthMeters;
+      positions.set([p.x - rx, p.y - ry, 0.12, p.x + rx, p.y + ry, 0.12], i * 6);
+    }
+    geometry.attributes.position.needsUpdate = true;
+    geometry.computeBoundingSphere();
+  };
+  return { mesh, update, material: mesh.material as ShaderMaterial };
+}
+
+export default function Drive3DLayer({
+  playbackKey,
+  playbackStartMs,
+  followingAlertActive,
+  icjcActive,
+  playbackEndMs,
+  onGuidanceChange,
+  onProgressChange,
+  onIcjcApproach,
+  onPlaybackStop,
+  onStoppedForNotice,
+  onStatusChange,
+  paused = false,
+  layout = "driving",
+  stopRequested = false,
+  view = "3d",
+}: Drive3DLayerProps) {
+  // Read inside the frame loop so pausing/resuming never restarts the drive.
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const callbacksRef = useRef({ onGuidanceChange, onProgressChange, onIcjcApproach, onPlaybackStop, onStoppedForNotice });
+  callbacksRef.current = { onGuidanceChange, onProgressChange, onIcjcApproach, onPlaybackStop, onStoppedForNotice };
+  // Read inside the frame loop so toggling it never restarts the drive.
+  const alertActiveRef = useRef(followingAlertActive);
+  alertActiveRef.current = followingAlertActive;
+  const icjcActiveRef = useRef(icjcActive);
+  icjcActiveRef.current = icjcActive;
+  const stopRequestedRef = useRef(stopRequested);
+  stopRequestedRef.current = stopRequested;
+  const outerRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<HTMLDivElement>(null);
+  const carsRef = useRef<HTMLDivElement>(null);
+  const [status, setStatusState] = useState<Drive3DStatus>("loading");
+  const onStatusRef = useRef(onStatusChange);
+  onStatusRef.current = onStatusChange;
+
+  // Fixed design stage scaled to the map area, so the framing (lanes across
+  // the screen, car size, car position) is identical at any window size.
+  useEffect(() => {
+    const outer = outerRef.current;
+    const stageEl = stageRef.current;
+    if (!outer || !stageEl) return;
+    // Cover the area (the home panel is taller than the driving band) and keep
+    // the stage centred, so the car stays in the middle of the screen.
+    const fit = () => {
+      const k = Math.max(outer.clientWidth / stage.width, outer.clientHeight / stage.height);
+      const x = (outer.clientWidth - stage.width * k) / 2;
+      const y = (outer.clientHeight - stage.height * k) / 2;
+      stageEl.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(outer);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    // Virtual road: the road surface is drawn here with three.js, so no map
+    // tiles, API key or network are needed. Otherwise the Google vector map
+    // provides the road and the camera.
+    const virtual = virtualRoad.enabled;
+    const apiKey = virtual ? "" : googleMapsApiKey() ?? "";
+    const mapEl = mapRef.current;
+    const carsEl = carsRef.current;
+    const stageEl = stageRef.current;
+    if (!mapEl || !carsEl || !stageEl) return;
+    if (!virtual && !apiKey) {
+      onStatusRef.current?.("failed");
+      setStatusState("failed");
+      return;
+    }
+
+    let cancelled = false;
+    const mountedAt = performance.now();
+    let frame: number | null = null;
+    let overlay: google.maps.WebGLOverlayView | null = null;
+    let ownRenderer: WebGLRenderer | null = null;
+    const sprites: HTMLImageElement[] = [];
+    const setStatus = (value: Drive3DStatus) => {
+      setStatusState(value);
+      onStatusRef.current?.(value);
+    };
+    setStatus("loading");
+
+    // The 2D map view is only drawn on the virtual road.
+    const is2d = view === "2d" && virtual;
+    if (!virtual) configureGoogleMaps(apiKey, [googleMapId(), googleMapId3d()]);
+
+    void (async () => {
+      const [icon, iconAngled, iconAngledMirrored] = await Promise.all([
+        loadImage(vehicleIconUrl),
+        loadImage(vehicleAngledUrl),
+        loadImage(vehicleAngledMirroredUrl),
+      ]);
+      if (cancelled) return;
+
+      let map: google.maps.Map | null = null;
+      let WebGLOverlay: typeof google.maps.WebGLOverlayView | null = null;
+      if (!virtual) {
+        const { Map, WebGLOverlayView } = await importLibrary("maps");
+        if (cancelled) return;
+        WebGLOverlay = WebGLOverlayView;
+        map = new Map(mapEl, {
+          center: pointAlongCourse(distanceAtSeconds(playbackStartMs / 1000)),
+          zoom: 21,
+          tilt: stage.tiltDeg,
+          heading: courseHeadingDeg,
+          mapId: googleMapId3d(),
+          disableDefaultUI: true,
+          gestureHandling: "none",
+          keyboardShortcuts: false,
+          clickableIcons: false,
+          backgroundColor: "#e5e3df",
+        });
+        map.controls[google.maps.ControlPosition.BOTTOM_RIGHT].push(createAttributionControl());
+
+        // Driving the camera before the map settles on its renderer can make it
+        // fall back to a flat raster map, which cannot host the 3D overlay.
+        while (!cancelled && map.getRenderingType() === google.maps.RenderingType.UNINITIALIZED) {
+          await new Promise((resolve) => window.setTimeout(resolve, 100));
+        }
+        if (cancelled) return;
+        if (map.getRenderingType() !== google.maps.RenderingType.VECTOR) {
+          console.warn("[IVI MOCK] 3D driving view needs a vector map (WebGL); keeping the 2D map.");
+          setStatus("failed");
+          return;
+        }
+      }
+
+      const egoSrc = bakeSprite(icon);
+      const trafficSrc = bakeSprite(icon, vehicle.trafficGray);
+      const trafficAngledSrc = bakeSprite(iconAngled, vehicle.trafficGray);
+      const trafficAngledMirroredSrc = bakeSprite(iconAngledMirrored, vehicle.trafficGray);
+      // Fixed by side only (never by distance): cars left of the ego (screen
+      // centre) use the angled image, cars right of it the mirrored one, and the
+      // car in the ego's own lane keeps the rear view. Within half a lane the
+      // previous choice is kept, so a car never flips while lanes are crossed.
+      const sameLaneMeters = drive3d.lanes.widthMeters / 2;
+      const spriteFor = (lateralFromEgo: number, previous: string | undefined) => {
+        if (lateralFromEgo <= -sameLaneMeters) return trafficAngledSrc;
+        if (lateralFromEgo >= sameLaneMeters) return trafficAngledMirroredSrc;
+        return previous ?? trafficSrc;
+      };
+      const ego = createSprite(carsEl, egoSrc);
+      ego.style.zIndex = "10000";
+      sprites.push(ego);
+      const traffic = createTraffic().map((car) => {
+        const el = createSprite(carsEl, trafficSrc);
+        sprites.push(el);
+        return { car, el };
+      });
+      // No car sprites on the 2D map (the puck marks the car); the traffic
+      // still runs underneath for the lead car of the following-distance script.
+      if (is2d) for (const el of sprites) el.style.display = "none";
+      const iconAspect = icon.naturalHeight / icon.naturalWidth;
+
+      const scene = new Scene();
+      const camera = new PerspectiveCamera();
+      const ribbon = createLaneRibbon(is2d ? "2d" : "3d");
+      ribbon.mesh.visible = is2d || laneHighlight.enabled;
+      scene.add(ribbon.mesh);
+
+      let renderer: WebGLRenderer | null = null;
+      // Virtual road: own renderer, the road meshes and a camera that follows
+      // the car, all in one fixed metric frame around the course start.
+      const origin = pointAlongCourse(0);
+      const viewCamera = new PerspectiveCamera(virtualRoad.fovDeg, stage.width / stage.height, 0.5, 1500);
+      viewCamera.up.set(0, 0, 1);
+      // 2D map: straight down from a fixed height, the field of view set so the
+      // ground is at the fixed map scale.
+      const mapCamera = new PerspectiveCamera(
+        2 * Math.atan(stage.height / 2 * map2dMetersPerStagePx / map2d.cameraHeightMeters) * 180 / Math.PI,
+        stage.width / stage.height,
+        1,
+        map2d.cameraHeightMeters * 4,
+      );
+      if (virtual) {
+        try {
+          ownRenderer = new WebGLRenderer({ antialias: true });
+        } catch (error) {
+          console.warn("[IVI MOCK] WebGL is not available; keeping the 2D map.", error);
+          setStatus("failed");
+          return;
+        }
+        renderer = ownRenderer;
+        renderer.setPixelRatio(Math.min(2, Math.max(1, window.devicePixelRatio)) * virtualRoad.renderScale);
+        renderer.setSize(stage.width, stage.height, false);
+        renderer.domElement.className = "drive-3d-canvas";
+        mapEl.append(renderer.domElement);
+        if (is2d) {
+          scene.background = new Color(map2d.colors.land);
+        } else {
+          scene.background = new Color(virtualRoad.colors.fog);
+          scene.fog = new Fog(virtualRoad.colors.fog, virtualRoad.fogNearMeters, virtualRoad.fogFarMeters);
+        }
+        scene.add(buildVirtualRoad(origin, is2d ? "2d" : "3d"));
+        // Lights only shade the buildings (the road uses unlit colours). Up is +z.
+        const sky = new HemisphereLight(0xffffff, 0x8a94a3, 0.9);
+        sky.position.set(0, 0, 1);
+        scene.add(sky);
+        scene.add(new AmbientLight(0xffffff, 0.25));
+        const sun = new DirectionalLight(0xffffff, 1.1);
+        sun.position.set(-40, 30, 80);
+        scene.add(sun);
+      }
+
+      // Scenario time runs from when the drive started (layer mount, or the moment
+      // it is un-paused), so the car is where it should be even if the map took a
+      // moment to load. While paused the car stays at the start position.
+      let runStartedAt: number | null = pausedRef.current ? null : mountedAt;
+      let pausedSince: number | null = null;
+      let pausedTotal = 0;
+      let frozenSeconds = playbackStartMs / 1000;
+      let egoDistance = distanceAtSeconds(playbackStartMs / 1000);
+      let clock = 0;
+      let alertStartedAt: number | null = null;
+      let alertEndedAt: number | null = null;
+      let gapAtAlertEnd = 0;
+      let wasAlertActive = false;
+      // Following-distance stage colouring of the lane highlight.
+      const stageColors = {
+        normal: new Color(drive3d.distanceStages.colors.normal),
+        caution: new Color(drive3d.distanceStages.colors.caution),
+        danger: new Color(drive3d.distanceStages.colors.danger),
+      };
+      const leadCar = traffic.find(({ car }) => car.lead)?.car ?? null;
+      let egoLane: number = drive3d.lanes.egoLane;
+      let laneChangeStart: number | null = null;
+      let icjcShownAt: number | null = null;
+      // Scenario time the car starts braking after the feature-problem notice.
+      let brakeFrom: number | null = null;
+      let leadPulledAhead = 0;
+      // Lateral move (m) from the ego lane onto the shoulder while stopping.
+      let pullOver = 0;
+      let stoppedNotified = false;
+      // Latest scenario time, read by the renderer (onDraw).
+      let scenarioNow = playbackStartMs / 1000;
+      // The ego takes the exit once the IC/JC lane change has begun.
+      let takeExit = false;
+      const endSeconds = playbackEndMs / 1000;
+      const arrivalFromNow = () => new Date(Date.now() + Math.max(0, endSeconds - playbackStartMs / 1000) * 1000);
+      let arrivalTime = arrivalFromNow();
+      let lastGuidanceKey = "";
+      let lastProgressSecond = -1;
+      let icjcNotified = playbackStartMs / 1000 > drive3d.guidance.icjcApproachSeconds;
+      let stopNotified = false;
+      let last = performance.now();
+      const started = last;
+      const framing = {
+        zoom: 21,
+        ahead: 10,
+        carPx: 0,
+        egoYError: 0,
+        frozen: false,
+      };
+      const cars = traffic.map(({ car }) => car);
+
+      const scratch = new Vector4();
+      const project = (m: Matrix4, x: number, y: number) => {
+        scratch.set(x, y, 0, 1).applyMatrix4(m);
+        if (scratch.w <= 0) return null;
+        return {
+          x: (scratch.x / scratch.w + 1) / 2 * stage.width,
+          y: (1 - scratch.y / scratch.w) / 2 * stage.height,
+          depth: scratch.w,
+        };
+      };
+      const carWidthPx = (m: Matrix4, pose: GroundPose) => {
+        const rx = Math.cos(pose.headingRad) * vehicle.widthMeters / 2;
+        const ry = -Math.sin(pose.headingRad) * vehicle.widthMeters / 2;
+        const l = project(m, pose.x - rx, pose.y - ry);
+        const r = project(m, pose.x + rx, pose.y + ry);
+        return l && r ? { px: Math.hypot(r.x - l.x, r.y - l.y), tilt: Math.atan2(r.y - l.y, r.x - l.x) } : null;
+      };
+      // Sprites are drawn at true scale: car width always matches the lane width.
+      const place = (el: HTMLImageElement, m: Matrix4, pose: GroundPose, opacity: number) => {
+        const centre = project(m, pose.x, pose.y);
+        const width = carWidthPx(m, pose);
+        if (!centre || !width || opacity <= 0.01) {
+          el.style.opacity = "0";
+          return null;
+        }
+        const imgW = width.px / vehicle.iconBodyWidthFraction;
+        const imgH = imgW * iconAspect;
+        el.style.width = `${imgW}px`;
+        el.style.height = `${imgH}px`;
+        el.style.transform =
+          `translate(${centre.x}px, ${centre.y}px) rotate(${width.tilt}rad) translate(${-imgW / 2}px, ${-imgH * vehicle.iconAnchorY}px)`;
+        el.style.opacity = String(opacity);
+        el.style.zIndex = String(Math.round(10000 - centre.depth * 10));
+        return centre;
+      };
+
+      // One rendered frame: route highlight, road (virtual) or overlay (map),
+      // then the car sprites. `m` maps the frame of `anchor` to clip space.
+      const drawFrame = (m: Matrix4, anchor: LatLng, ownCamera: PerspectiveCamera | null) => {
+        if (!renderer) return;
+        if (is2d || laneHighlight.enabled) {
+          // Route highlight ahead of the car. Once the IC/JC guidance is shown,
+          // it follows the planned lane change and exit instead of the current
+          // lane, so it already points to the right lane and the ramp.
+          const guidanceShown =
+            scenarioNow >= drive3d.guidance.icjcApproachSeconds || icjcShownAt !== null;
+          const plannedStart = laneChangeStart ?? (!guidanceShown || !drive3d.laneChange.enabled
+            ? null
+            : icjcShownAt !== null
+              ? Math.min(drive3d.laneChange.startScenarioSeconds, icjcShownAt + drive3d.laneChange.afterGuidanceSeconds)
+              : drive3d.laneChange.startScenarioSeconds);
+          ribbon.update(egoDistance + (is2d ? 0 : 3), (d) => {
+            if (plannedStart === null) return egoLateralMeters(d, egoLane, takeExit);
+            const lane = egoLaneAt(secondsAtDistance(d), plannedStart);
+            return egoLateralMeters(d, lane, true);
+          }, anchor);
+        }
+        if (ownCamera) {
+          renderer.render(scene, ownCamera);
+        } else {
+          camera.projectionMatrix = m;
+          renderer.render(scene, camera);
+          renderer.resetState();
+        }
+
+        if (is2d) return;
+        const egoPose = poseAtLateral(egoDistance, egoLateralMeters(egoDistance, egoLane, takeExit) + pullOver, anchor);
+        const egoScreen = place(ego, m, egoPose, 1);
+        ego.style.zIndex = "10000";
+        framing.carPx = carWidthPx(m, egoPose)?.px ?? 0;
+        if (egoScreen) framing.egoYError = (stage.egoScreenY * stage.height - egoScreen.y) / stage.height;
+
+        const egoLateral = egoLateralMeters(egoDistance, egoLane, takeExit);
+        for (const { car, el } of traffic) {
+          const distance = egoDistance + car.rel;
+          const visible = drive3d.traffic.enabled && distance >= 0;
+          // Traffic, including the lead car, only appears when close.
+          const opacity = trafficOpacity(car.rel) * trafficVisibilityAfterExit(egoDistance, takeExit);
+          const pose = poseAt(distance, car.lane, anchor);
+          const src = spriteFor(laneLateralMeters(distance, car.lane) - egoLateral, el.dataset.src);
+          if (el.dataset.src !== src) {
+            el.src = src;
+            el.dataset.src = src;
+          }
+          place(el, m, pose, visible ? opacity : 0);
+        }
+      };
+
+      if (!virtual && map && WebGLOverlay) {
+        overlay = new WebGLOverlay();
+        overlay.onAdd = () => {};
+        overlay.onRemove = () => {};
+        overlay.onContextRestored = ({ gl }) => {
+          renderer = new WebGLRenderer({ canvas: gl.canvas, context: gl, ...gl.getContextAttributes() });
+          renderer.autoClear = false;
+        };
+        overlay.onDraw = ({ transformer }) => {
+          const anchor = pointAlongCourse(egoDistance);
+          const m = new Matrix4().fromArray(
+            transformer.fromLatLngAltitude({ lat: anchor.lat, lng: anchor.lng, altitude: 0 }),
+          );
+          drawFrame(m, anchor, null);
+          overlay?.requestRedraw();
+        };
+        overlay.setMap(map);
+      }
+
+      // Virtual camera: fixed pitch, placed so the car is `viewWidthAtEgoMeters`
+      // wide on screen and sits at `egoScreenY` (same framing as the map view).
+      const pitch = (90 - stage.tiltDeg) * Math.PI / 180;
+      const halfFov = Math.tan(virtualRoad.fovDeg * Math.PI / 360);
+      const belowAxis = Math.atan((2 * stage.egoScreenY - 1) * halfFov);
+      const depthToEgo = stage.viewWidthAtEgoMeters / 2 / (halfFov * (stage.width / stage.height));
+      const rayToEgo = depthToEgo / Math.cos(belowAxis);
+      const cameraHeight = rayToEgo * Math.sin(pitch + belowAxis);
+      const cameraBack = rayToEgo * Math.cos(pitch + belowAxis);
+      const viewMatrix = new Matrix4();
+      let firstVirtualFrame = true;
+
+      // Simulation and camera run on their own frame loop.
+      const tick = (now: number) => {
+        if (runStartedAt === null && !pausedRef.current) {
+          runStartedAt = now;
+          arrivalTime = arrivalFromNow();
+        }
+        // Paused time is not counted, so a resumed drive continues where it stopped.
+        if (pausedRef.current && pausedSince === null) pausedSince = now;
+        if (!pausedRef.current && pausedSince !== null) {
+          if (runStartedAt !== null && runStartedAt < pausedSince) pausedTotal += now - pausedSince;
+          pausedSince = null;
+        }
+        const running = runStartedAt !== null && !pausedRef.current;
+        // Nothing moves while paused (traffic and lead-car wobble included).
+        const dt = running ? Math.min(0.1, (now - last) / 1000) : 0;
+        last = now;
+        clock += dt;
+        const scenarioSeconds = running
+          ? Math.min(endSeconds, playbackStartMs / 1000 + (now - runStartedAt! - pausedTotal) / 1000)
+          : frozenSeconds;
+        frozenSeconds = scenarioSeconds;
+        scenarioNow = scenarioSeconds;
+        if (brakeFrom === null && running && stopRequestedRef.current) {
+          // Not before the widened road with the shoulder (never mid-exit).
+          brakeFrom = Math.max(
+            scenarioSeconds + drive3d.stopOnNotice.afterSeconds,
+            secondsAtDistance(drive3d.stopOnNotice.notBeforeMeters),
+          );
+        }
+        const braking = brakeFrom !== null && scenarioSeconds > brakeFrom
+          ? brakingAt(scenarioSeconds, brakeFrom)
+          : null;
+        egoDistance = braking ? braking.distanceMeters : distanceAtSeconds(scenarioSeconds);
+        const speedLoss = braking?.speedLossMs ?? 0;
+        pullOver = braking?.pullOverMeters ?? 0;
+        leadPulledAhead += speedLoss * dt;
+        takeExit = laneChangeStart !== null;
+
+        // Scenario callbacks driven by the 3D drive (only once it is driving).
+        const cb = running ? callbacksRef.current : {} as typeof callbacksRef.current;
+        const guidance = buildGuidance3d(egoDistance, scenarioSeconds, endSeconds, arrivalTime);
+        const guidanceKey = JSON.stringify(guidance);
+        if (guidanceKey !== lastGuidanceKey) {
+          lastGuidanceKey = guidanceKey;
+          cb.onGuidanceChange?.(guidance);
+        }
+        const progressSecond = Math.floor(scenarioSeconds);
+        if (progressSecond !== lastProgressSecond) {
+          lastProgressSecond = progressSecond;
+          cb.onProgressChange?.({ durationSeconds: scenarioSeconds, distanceMeters: egoDistance });
+        }
+        if (!icjcNotified && scenarioSeconds >= drive3d.guidance.icjcApproachSeconds) {
+          icjcNotified = true;
+          cb.onIcjcApproach?.();
+        }
+        if (
+          !stoppedNotified && brakeFrom !== null &&
+          scenarioSeconds >= brakeFrom + drive3d.stopOnNotice.brakeSeconds + drive3d.stopOnNotice.killAfterStopSeconds
+        ) {
+          stoppedNotified = true;
+          cb.onStoppedForNotice?.();
+        }
+        if (!stopNotified && scenarioSeconds >= endSeconds) {
+          stopNotified = true;
+          cb.onPlaybackStop?.({ durationSeconds: scenarioSeconds, distanceMeters: egoDistance });
+        }
+        if (alertActiveRef.current && alertStartedAt === null) alertStartedAt = scenarioSeconds;
+        if (wasAlertActive && !alertActiveRef.current) {
+          alertEndedAt = scenarioSeconds;
+          gapAtAlertEnd = leadCar ? leadCar.rel - drive3d.leadCar.carLengthMeters : 0;
+        }
+        wasAlertActive = alertActiveRef.current;
+        // Lane change: a short while after the IC/JC guidance appears (scripted
+        // time, or that long after the guidance is triggered manually), so the
+        // driver sees the guidance before the car moves.
+        if (icjcActiveRef.current && icjcShownAt === null) icjcShownAt = scenarioSeconds;
+        if (laneChangeStart === null && drive3d.laneChange.enabled) {
+          const scripted = drive3d.laneChange.startScenarioSeconds;
+          const afterManual = icjcShownAt === null ? null : icjcShownAt + drive3d.laneChange.afterGuidanceSeconds;
+          if (scenarioSeconds >= scripted) laneChangeStart = Math.min(scenarioSeconds, scripted);
+          else if (afterManual !== null && scenarioSeconds >= afterManual) laneChangeStart = afterManual;
+        }
+        egoLane = egoLaneAt(scenarioSeconds, laneChangeStart);
+        const changing = drive3d.laneChange.enabled &&
+          scenarioSeconds >= drive3d.laneChange.startScenarioSeconds - 4;
+        const leadTargetRel = leadPulledAhead +
+          leadCarTargetRel(scenarioSeconds, alertActiveRef.current, alertStartedAt, clock, alertEndedAt, gapAtAlertEnd);
+        stepTraffic(
+          cars,
+          dt,
+          clock,
+          leadTargetRel,
+          changing ? [egoLane, drive3d.laneChange.toLane] : [egoLane],
+          speedLoss,
+        );
+
+        // Lane highlight colour follows the gap to the lead car while it is
+        // visible in the ego lane: blue (normal) / amber (caution) / red (danger).
+        const leadInLane = leadCar !== null && !takeExit &&
+          Math.abs(egoLane - leadCar.lane) < 0.5 && trafficOpacity(leadCar.rel) > 0.01;
+        // The stage follows the scripted gap (the same curve as the following-
+        // distance card), not the lead car's eased position, which trails it by
+        // about half a second; so the lane colour and the card change together.
+        const stageNow = distanceStageFor(
+          leadInLane ? leadTargetRel - drive3d.leadCar.carLengthMeters : null,
+        );
+        // The 2D route line keeps its colour (no following-distance colouring).
+        if (!is2d) {
+          ribbon.material.uniforms.color.value.lerp(
+            stageColors[stageNow],
+            Math.min(1, dt * drive3d.distanceStages.colorRatePerSecond),
+          );
+          // The route highlight fades out while the car pulls over and stops.
+          ribbon.material.uniforms.opacityScale.value = (stageNow === "danger"
+            ? 1.15 + 0.25 * Math.sin(clock * Math.PI * 2 * drive3d.distanceStages.dangerPulseHz)
+            : 1) * (1 - pullOver / pullOverOffsetMeters);
+          stageEl.dataset.distanceStage = stageNow;
+        }
+
+        if (is2d) {
+          // Heading-up map centred on the car (puck at the centre), following
+          // its lane change, exit and pull-over.
+          const egoPoint = poseAtLateral(egoDistance, egoLateralMeters(egoDistance, egoLane, takeExit) + pullOver, origin);
+          mapCamera.position.set(egoPoint.x, egoPoint.y, map2d.cameraHeightMeters);
+          mapCamera.up.set(Math.sin(egoPoint.headingRad), Math.cos(egoPoint.headingRad), 0);
+          mapCamera.lookAt(egoPoint.x, egoPoint.y, 0);
+          mapCamera.updateMatrixWorld();
+          viewMatrix.multiplyMatrices(mapCamera.projectionMatrix, mapCamera.matrixWorldInverse);
+          drawFrame(viewMatrix, origin, mapCamera);
+          if (firstVirtualFrame) {
+            firstVirtualFrame = false;
+            setStatus("ready");
+          }
+        } else if (virtual) {
+          // Camera behind and above the car, following its lane change and exit.
+          // The camera follows only part of the pull-over, so the move onto
+          // the shoulder is visible.
+          const egoLateral = egoLateralMeters(egoDistance, egoLane, takeExit) +
+            pullOver * drive3d.stopOnNotice.cameraFollowsPullOver;
+          const egoPoint = poseAtLateral(egoDistance, egoLateral, origin);
+          const fx = Math.sin(egoPoint.headingRad);
+          const fy = Math.cos(egoPoint.headingRad);
+          viewCamera.position.set(egoPoint.x - fx * cameraBack, egoPoint.y - fy * cameraBack, cameraHeight);
+          viewCamera.lookAt(
+            viewCamera.position.x + fx * Math.cos(pitch),
+            viewCamera.position.y + fy * Math.cos(pitch),
+            cameraHeight - Math.sin(pitch),
+          );
+          viewCamera.updateMatrixWorld();
+          viewMatrix.multiplyMatrices(viewCamera.projectionMatrix, viewCamera.matrixWorldInverse);
+          drawFrame(viewMatrix, origin, viewCamera);
+          if (firstVirtualFrame) {
+            firstVirtualFrame = false;
+            setStatus("ready");
+          }
+        } else if (map) {
+          // Solve zoom (true-scale car width target) and camera offset (ego at a
+          // fixed screen height) once, then freeze them; the stage never resizes.
+          if (!framing.frozen && framing.carPx > 0) {
+            const targetCarPx = stage.width * vehicle.widthMeters / stage.viewWidthAtEgoMeters;
+            framing.zoom = Math.min(stage.maxZoom, Math.max(17, framing.zoom + Math.log2(targetCarPx / framing.carPx) * 0.5));
+            framing.ahead = Math.min(40, Math.max(2, framing.ahead + framing.egoYError * stage.viewWidthAtEgoMeters * 0.3));
+            // Reveal as soon as the framing has converged (usually a few
+            // frames); framingSettleMs is only an upper bound.
+            const converged =
+              Math.abs(Math.log2(targetCarPx / framing.carPx)) < 0.01 &&
+              Math.abs(framing.egoYError) < 0.004;
+            if (converged || now - started > stage.framingSettleMs) {
+              framing.frozen = true;
+              setStatus("ready");
+            }
+          }
+
+          const anchor = pointAlongCourse(egoDistance);
+          // Camera follows the ego path (lane change and exit) at a fixed heading.
+          const centrePose = poseAtLateral(
+            egoDistance + framing.ahead,
+            egoLateralMeters(egoDistance, egoLane, takeExit),
+            anchor,
+          );
+          map.moveCamera({
+            center: fromLocal(centrePose, anchor),
+            heading: courseHeadingDeg,
+            tilt: stage.tiltDeg,
+            zoom: framing.zoom,
+          });
+        }
+        frame = window.requestAnimationFrame(tick);
+      };
+      frame = window.requestAnimationFrame(tick);
+    })().catch((error: unknown) => {
+      console.error("[IVI MOCK] 3D driving view failed to start.", error);
+      if (!cancelled) setStatus("failed");
+    });
+
+    return () => {
+      cancelled = true;
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      overlay?.setMap(null);
+      if (ownRenderer) {
+        ownRenderer.domElement.remove();
+        ownRenderer.dispose();
+      }
+      for (const el of sprites) el.remove();
+    };
+  }, [playbackKey, playbackStartMs, playbackEndMs, view]);
+
+  return (
+    <div
+      ref={outerRef}
+      className={`drive-3d-layer drive-3d-layer--${status} drive-3d-layer--${layout} drive-3d-layer--view-${view}`}
+      aria-hidden="true"
+    >
+      <div
+        ref={stageRef}
+        className="drive-3d-stage"
+        style={{ width: stage.width, height: stage.height }}
+      >
+        <div ref={mapRef} className="drive-3d-map" />
+        {view === "3d" && <div className="drive-3d-haze" />}
+        <div ref={carsRef} className="drive-3d-cars" />
+        {view === "2d" && (
+          <img
+            className="drive-2d-puck"
+            src={navigationPuckUrl}
+            alt=""
+            draggable={false}
+            style={{
+              width: map2d.puckSizeDesignPx * stage.width / 1920,
+              height: map2d.puckSizeDesignPx * stage.width / 1920,
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

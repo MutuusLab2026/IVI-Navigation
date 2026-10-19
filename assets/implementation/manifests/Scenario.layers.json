@@ -1,0 +1,131 @@
+﻿{
+    "canvas":  {
+                   "width":  1920,
+                   "height":  1080,
+                   "viewBox":  "0 0 1920 1080"
+               },
+    "visualPolicy":  {
+                         "generatedVisualElements":  true,
+                         "generatedVisualScope":  "source-panel trial dialogs and source-image pass-active card",
+                         "suppliedSvgElementsOnly":  false,
+                         "liveMapReplacesEmbeddedMap":  true
+                     },
+    "scenes":  [
+                   {
+                       "id":  "home",
+                       "shell":  "../layers/Default-static-shell.svg",
+                       "source":  "../scenes/Default.svg",
+                       "omittedOriginalGroup":  "media player card",
+                       "mapViewport":  {
+                                           "x":  583,
+                                           "y":  124,
+                                           "width":  1280,
+                                           "height":  820,
+                                           "radius":  62
+                                       }
+                   },
+                   {
+                       "id":  "trial-offer",
+                       "baseScene":  "home",
+                       "overlay":  "../layers/Trial-offer-overlay.svg",
+                       "source":  "../scenes/목적지 입력.svg",
+                       "visualSource":  "AAOS-reference 1520x560 dialog ratio; destination-entry fill/shadow; blue text actions",
+                       "bounds":  {
+                                      "x":  200,
+                                      "y":  260,
+                                      "width":  1520,
+                                      "height":  560,
+                                      "radius":  16
+                                  }
+                   },
+                   {
+                       "id":  "destination-dialog-panel-reference",
+                       "baseScene":  "home",
+                       "overlay":  "../layers/Destination-dialog-panel.svg",
+                       "source":  "../scenes/목적지 입력.svg",
+                       "visualSource":  "AAOS-reference 1520x560 dialog ratio; filtered fill; visible stroke intentionally omitted",
+                       "bounds":  {
+                                      "x":  200,
+                                      "y":  260,
+                                      "width":  1520,
+                                      "height":  560,
+                                      "radius":  16
+                                  }
+                   },
+                   {
+                       "id":  "trial-activation-confirmed",
+                       "baseScene":  "home",
+                       "overlay":  "../layers/Trial-activation-confirmed-overlay.svg",
+                       "source":  "../scenes/목적지 입력.svg",
+                       "visualSource":  "AAOS-reference 1520x560 dialog ratio; location-dialog text hierarchy; blue text action",
+                       "bounds":  {
+                                      "x":  200,
+                                      "y":  260,
+                                      "width":  1520,
+                                      "height":  560,
+                                      "radius":  16
+                                  }
+                   },
+                   {
+                       "id":  "trial-active",
+                       "baseScene":  "home",
+                       "overlay":  "../layers/Trial-active-overlay.svg",
+                       "visualSource":  "supplied trial-card driving image and gradient",
+                       "content":  "status text only; no control action"
+                   },
+                   {
+                       "id":  "map-overview",
+                       "shell":  "../layers/Map-overview-static-shell.svg",
+                       "searchOverlay":  "../layers/Default-map-overlay.svg",
+                       "source":  "../scenes/주행 시작.svg",
+                       "omittedOriginalElements":  [
+                                                       "direction guidance",
+                                                       "route duration/distance/arrival summary"
+                                                   ],
+                       "retainedOriginalElements":  "left-side map controls and IVI chrome",
+                       "mapViewport":  {
+                                           "x":  0,
+                                           "y":  108,
+                                           "width":  1920,
+                                           "height":  843,
+                                           "radius":  0
+                                       }
+                   },
+                   {
+                       "id":  "driving",
+                       "shell":  "../layers/Driving-static-shell.svg",
+                       "source":  "../scenes/주행 시작.svg",
+                       "dynamicText":  [
+                                           "route duration",
+                                           "route distance",
+                                           "estimated arrival time"
+                                       ],
+                       "mapViewport":  {
+                                           "x":  0,
+                                           "y":  108,
+                                           "width":  1920,
+                                           "height":  843,
+                                           "radius":  0
+                                       }
+                   },
+                   {
+                       "id":  "following-distance-alert",
+                       "baseScene":  "driving",
+                       "overlay":  "../layers/Following-distance-alert-overlay.svg",
+                       "source":  "../scenes/주행 시작_배너 포함.svg",
+                       "bounds":  {
+                                      "x":  128,
+                                      "y":  412,
+                                      "width":  677,
+                                      "height":  244,
+                                      "radius":  20
+                                  }
+                   }
+               ],
+    "deferred":  [
+                     "pass-active panel and target Feature list",
+                     "Safe Default one-time notification",
+                     "Driving Report final values and exit action",
+                     "A/B test scenes"
+                 ]
+}

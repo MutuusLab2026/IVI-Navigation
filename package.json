@@ -1,0 +1,27 @@
+{
+  "name": "feature-platform-ivi-app-mock-trigger",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node server/mock-server.mjs --dev",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/mock-server.mjs",
+    "trigger": "node scripts/direct-trigger.mjs"
+  },
+  "dependencies": {
+    "@googlemaps/js-api-loader": "^2.1.1",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "@types/three": "0.170.0",
+    "@vitejs/plugin-react": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "three": "0.170.0",
+    "typescript": "latest",
+    "vite": "latest"
+  },
+  "devDependencies": {
+    "@types/google.maps": "^3.66.3"
+  }
+}

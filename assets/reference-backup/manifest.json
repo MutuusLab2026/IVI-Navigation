@@ -1,0 +1,49 @@
+﻿{
+    "canvas":  {
+                   "width":  1920,
+                   "height":  1080,
+                   "viewBox":  "0 0 1920 1080"
+               },
+    "files":  [
+                  {
+                      "name":  "Default.svg",
+                      "source":  "../design-input/Default.svg",
+                      "backup":  "Default.svg",
+                      "implementationCopy":  "../implementation/scenes/Default.svg",
+                      "bytes":  7948188,
+                      "sha256":  "5E46E37C90EF18657318389C2141BDE33BEE8EE882F15D209B4425DCD6D9BEDE"
+                  },
+                  {
+                      "name":  "목적지 입력.svg",
+                      "source":  "../design-input/목적지 입력.svg",
+                      "backup":  "목적지 입력.svg",
+                      "implementationCopy":  "../implementation/scenes/목적지 입력.svg",
+                      "bytes":  7898296,
+                      "sha256":  "922EA20B768F1CAEF0DE201AAA7BBECD0FD67BC4E4C83108AA0A318D46D524C1"
+                  },
+                  {
+                      "name":  "상품 제안 및 수락.svg",
+                      "source":  "../design-input/상품 제안 및 수락.svg",
+                      "backup":  "상품 제안 및 수락.svg",
+                      "implementationCopy":  "../implementation/scenes/상품 제안 및 수락.svg",
+                      "bytes":  10621066,
+                      "sha256":  "F1E8607D1F510B5C934133CEBB3A52822AF1DEA46C4E84B170FE544785EC1DCB"
+                  },
+                  {
+                      "name":  "주행 시작.svg",
+                      "source":  "../design-input/주행 시작.svg",
+                      "backup":  "주행 시작.svg",
+                      "implementationCopy":  "../implementation/scenes/주행 시작.svg",
+                      "bytes":  7862599,
+                      "sha256":  "4FBC4E7EDB1424772BA3319777A877261D051DC3B15F45F8CE75EC15F24B1454"
+                  },
+                  {
+                      "name":  "주행 시작_배너 포함.svg",
+                      "source":  "../design-input/주행 시작_배너 포함.svg",
+                      "backup":  "주행 시작_배너 포함.svg",
+                      "implementationCopy":  "../implementation/scenes/주행 시작_배너 포함.svg",
+                      "bytes":  7900535,
+                      "sha256":  "A6692444C4EF6524FD4D1B013E6942BC4B51B78A91BE80C2DB8F738F013780B9"
+                  }
+              ]
+}

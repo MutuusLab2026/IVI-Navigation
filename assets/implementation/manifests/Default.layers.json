@@ -1,0 +1,43 @@
+{
+  "scene": "Default",
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "viewBox": "0 0 1920 1080"
+  },
+  "source": {
+    "path": "../scenes/Default.svg",
+    "sha256": "5E46E37C90EF18657318389C2141BDE33BEE8EE882F15D209B4425DCD6D9BEDE"
+  },
+  "mapViewport": {
+    "x": 583,
+    "y": 124,
+    "width": 1280,
+    "height": 820,
+    "radius": 62,
+    "clipPath": "clip8_250_2332"
+  },
+  "layers": [
+    {
+      "id": "reference-scene",
+      "path": "../scenes/Default.svg",
+      "purpose": "untouched visual reference and static fallback"
+    },
+    {
+      "id": "map-source",
+      "path": "../layers/Default-map.svg",
+      "purpose": "original white map base and original embedded map raster"
+    },
+    {
+      "id": "static-map-overlay",
+      "path": "../layers/Default-map-overlay.svg",
+      "purpose": "original search control above the map"
+    },
+    {
+      "id": "static-shell",
+      "path": "../layers/Default-static-shell.svg",
+      "purpose": "original static Home UI with the rounded map viewport transparent and the original media-player card omitted"
+    }
+  ],
+  "generatedVisualElements": false
+}

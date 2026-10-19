@@ -1,0 +1,323 @@
+{
+  "enabled": true,
+  "course": {
+    "name": "Atlanta I-75/85 Downtown Connector NB (Midtown): straight section between the two cross-street overpasses; the 17th St exit lane splits off on the right",
+    "start": {
+      "lat": 33.781678,
+      "lng": -84.390857
+    },
+    "end": {
+      "lat": 33.804136,
+      "lng": -84.390701
+    },
+    "exitGoreMeters": 361,
+    "stopBeforeEndMeters": 3
+  },
+  "lanes": {
+    "widthMeters": 3.41,
+    "egoLane": 0,
+    "centreOffsetTable": [
+      [
+        0,
+        4.8
+      ]
+    ],
+    "leftmostLane": -2,
+    "rightmostLane": 1
+  },
+  "speed": {
+    "cruiseKmh": 40,
+    "afterKmh": 40,
+    "slowFromSeconds": 999,
+    "slowOverSeconds": 1
+  },
+  "laneChange": {
+    "enabled": true,
+    "toLane": 1,
+    "startScenarioSeconds": 25.5,
+    "afterGuidanceSeconds": 2,
+    "durationSeconds": 4.5,
+    "clearAheadMeters": 20,
+    "clearBehindMeters": 14
+  },
+  "exit": {
+    "enabled": true,
+    "startMeters": 300,
+    "blendMeters": 80,
+    "centreOffsetTable": [
+      [
+        300,
+        8.21
+      ],
+      [
+        361,
+        11.6
+      ],
+      [
+        420,
+        15.0
+      ],
+      [
+        480,
+        17.6
+      ],
+      [
+        540,
+        19.2
+      ],
+      [
+        600,
+        19.8
+      ]
+    ]
+  },
+  "guidance": {
+    "icjcApproachSeconds": 23.5,
+    "segments": [
+      {
+        "untilMeters": 361,
+        "label": "판교 IC",
+        "targetMeters": 361,
+        "maneuver": "RIGHT",
+        "nextText": "2.2 km",
+        "nextManeuver": "STRAIGHT"
+      },
+      {
+        "untilMeters": 100000,
+        "label": "경부고속도로 일산, 서울 방면",
+        "targetMeters": 2561,
+        "maneuver": "STRAIGHT",
+        "nextText": "1.3 km",
+        "nextManeuver": "RIGHT"
+      }
+    ]
+  },
+  "stage": {
+    "width": 1280,
+    "height": 562,
+    "tiltDeg": 67.5,
+    "viewWidthAtEgoMeters": 34,
+    "egoScreenY": 0.76,
+    "framingSettleMs": 2500,
+    "maxZoom": 21.9
+  },
+  "vehicle": {
+    "widthMeters": 2.3,
+    "iconBodyWidthFraction": 0.406,
+    "iconAnchorY": 0.7,
+    "spriteWidthPx": 360,
+    "trafficGray": 0.82
+  },
+  "laneHighlight": {
+    "enabled": true,
+    "aheadMeters": 140,
+    "halfWidthMeters": 1.3,
+    "color": "#3d7bf0",
+    "maxOpacity": 0.6
+  },
+  "distanceStages": {
+    "dangerBelowMeters": 13,
+    "cautionBelowMeters": 20,
+    "colors": {
+      "normal": "#3d7bf0",
+      "caution": "#f5a524",
+      "danger": "#f0383a"
+    },
+    "colorRatePerSecond": 14,
+    "dangerPulseHz": 1.4
+  },
+  "leadCar": {
+    "cruiseGapMeters": 24,
+    "cruiseWobbleMeters": 3,
+    "approachSeconds": 4,
+    "recoverSeconds": 5,
+    "carLengthMeters": 4.6,
+    "followRatePerSecond": 1.6
+  },
+  "traffic": {
+    "enabled": true,
+    "fadeFullMeters": 18,
+    "fadeZeroMeters": 26,
+    "minGapMeters": 11,
+    "wrapAheadMeters": 30,
+    "wrapBehindMeters": -26,
+    "cars": [
+      {
+        "relMeters": 28,
+        "lane": 0,
+        "speedDeltaMs": 0,
+        "lead": true
+      },
+      {
+        "relMeters": 10,
+        "lane": -1,
+        "speedDeltaMs": 1.2
+      },
+      {
+        "relMeters": -20,
+        "lane": -1,
+        "speedDeltaMs": 2.2
+      },
+      {
+        "relMeters": 20,
+        "lane": -2,
+        "speedDeltaMs": -1.2
+      },
+      {
+        "relMeters": -20,
+        "lane": 1,
+        "speedDeltaMs": 0.7
+      }
+    ]
+  },
+  "googleMapCalibration": {
+    "note": "Values measured against Google's rendering of the Atlanta course; restore these into course/lanes/exit when virtualRoad.enabled is false.",
+    "courseEnd": {
+      "lat": 33.786439,
+      "lng": -84.390824
+    },
+    "lanesCentreOffsetTable": [
+      [
+        0,
+        4.844
+      ],
+      [
+        20,
+        4.87
+      ],
+      [
+        80,
+        4.839
+      ],
+      [
+        140,
+        4.746
+      ],
+      [
+        200,
+        4.653
+      ],
+      [
+        260,
+        4.591
+      ],
+      [
+        320,
+        4.808
+      ],
+      [
+        360,
+        4.746
+      ],
+      [
+        400,
+        4.715
+      ],
+      [
+        440,
+        4.746
+      ],
+      [
+        480,
+        4.901
+      ],
+      [
+        530,
+        4.772
+      ]
+    ],
+    "exitCentreOffsetTable": [
+      [
+        365,
+        14.17
+      ],
+      [
+        400,
+        16.26
+      ],
+      [
+        440,
+        18.24
+      ],
+      [
+        480,
+        19.82
+      ],
+      [
+        520,
+        21.2
+      ],
+      [
+        530,
+        21.6
+      ]
+    ]
+  },
+  "virtualRoad": {
+    "enabled": true,
+    "lengthMeters": 20600,
+    "fovDeg": 30,
+    "renderScale": 1.5,
+    "shoulderMeters": 0.8,
+    "lineWidthMeters": 0.16,
+    "dashMeters": 3,
+    "gapMeters": 6,
+    "fogNearMeters": 80,
+    "fogFarMeters": 300,
+    "colors": {
+      "ground": "#eef1f5",
+      "road": "#a9b8cd",
+      "line": "#ffffff",
+      "fog": "#e9edf2"
+    },
+    "buildings": {
+      "seed": 20260930,
+      "spacingMeters": 26,
+      "spacingJitterMeters": 24,
+      "minHeightMeters": 6,
+      "extraHeightMeters": 40,
+      "minSetbackMeters": 8,
+      "setbackJitterMeters": 18
+    }
+  },
+  "map2d": {
+    "metersPerDesignPx": 0.1,
+    "cameraHeightMeters": 260,
+    "lineWidthMeters": 0.35,
+    "puckSizeDesignPx": 64,
+    "route": {
+      "color": "#4285f4",
+      "widthMeters": 2.2,
+      "aheadMeters": 160
+    },
+    "colors": {
+      "land": "#f3f3f6",
+      "street": "#d5dae3",
+      "building": "#e8e8f0",
+      "buildingEdge": "#d2d2de"
+    },
+    "city": {
+      "seed": 7,
+      "farMeters": 160,
+      "streetMeters": 6.5,
+      "gapMeters": 4,
+      "blockLengthMeters": [45, 90],
+      "blockDepthMeters": [36, 60]
+    }
+  },
+  "stopOnNotice": {
+    "afterSeconds": 3,
+    "brakeSeconds": 6,
+    "killAfterStopSeconds": 2,
+    "notBeforeMeters": 720,
+    "cameraFollowsPullOver": 0.4
+  },
+  "afterExit": {
+    "widenFromMeters": 620,
+    "widenOverMeters": 80,
+    "extraLanesLeft": 1,
+    "shoulderMeters": 3.2,
+    "hideTrafficFromMeters": 361,
+    "hideTrafficOverMeters": 60
+  }
+}

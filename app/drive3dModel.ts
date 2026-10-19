@@ -1,0 +1,359 @@
+import drive3d from "../config/drive-3d.json";
+import scenarioTiming from "../config/scenario-timing.json";
+import { ALERT_OPEN_GAP, alertGapMeters } from "./FollowingDistanceDanger";
+import {
+  formatArrivalTime,
+  formatDistance,
+  formatDuration,
+  type NavigationGuidanceData,
+} from "./navigationGuidanceModel";
+
+// Geometry and traffic simulation for the 3D driving view. Everything works in
+// a local metric frame (x = east, y = north, metres) around an anchor point,
+// which is what the Maps WebGL overlay transformer expects.
+
+export type LatLng = { lat: number; lng: number };
+export type GroundPose = { x: number; y: number; headingDeg: number; headingRad: number };
+
+const EARTH_RADIUS_M = 6378137;
+
+export function toLocal(point: LatLng, anchor: LatLng) {
+  return {
+    x: ((point.lng - anchor.lng) * Math.PI / 180) * EARTH_RADIUS_M * Math.cos(anchor.lat * Math.PI / 180),
+    y: ((point.lat - anchor.lat) * Math.PI / 180) * EARTH_RADIUS_M,
+  };
+}
+
+export function fromLocal(local: { x: number; y: number }, anchor: LatLng): LatLng {
+  return {
+    lat: anchor.lat + (local.y / EARTH_RADIUS_M) * 180 / Math.PI,
+    lng: anchor.lng + (local.x / (EARTH_RADIUS_M * Math.cos(anchor.lat * Math.PI / 180))) * 180 / Math.PI,
+  };
+}
+
+// The course is a single straight segment, so the camera never turns.
+const { start, end } = drive3d.course;
+const courseVector = toLocal(end, start);
+export const courseLengthMeters = Math.hypot(courseVector.x, courseVector.y);
+export const courseHeadingDeg = (Math.atan2(courseVector.x, courseVector.y) * 180 / Math.PI + 360) % 360;
+const courseHeadingRad = courseHeadingDeg * Math.PI / 180;
+
+export function pointAlongCourse(distanceMeters: number): LatLng {
+  // Extends straight past both ends: behind the start (road behind the car) and
+  // beyond the end (the virtual road keeps going until the drive is stopped).
+  const f = distanceMeters / courseLengthMeters;
+  return { lat: start.lat + (end.lat - start.lat) * f, lng: start.lng + (end.lng - start.lng) * f };
+}
+
+// Lateral offset (m, + = right of travel) from the straight course line to the
+// centre of the reference lane, measured from Google's rendering of this
+// section. Linear interpolation between measured stations.
+const laneTable = drive3d.lanes.centreOffsetTable as Array<[number, number]>;
+export function laneCentreOffsetMeters(distanceMeters: number) {
+  if (distanceMeters <= laneTable[0][0]) return laneTable[0][1];
+  for (let i = 1; i < laneTable.length; i++) {
+    const [d1, o1] = laneTable[i];
+    const [d0, o0] = laneTable[i - 1];
+    if (distanceMeters <= d1) return o0 + (o1 - o0) * (distanceMeters - d0) / (d1 - d0);
+  }
+  return laneTable[laneTable.length - 1][1];
+}
+
+// Lateral offset (m, + = right) of the exit-ramp centre, measured from Google's
+// rendering, for distances past the split.
+const exitTable = drive3d.exit.centreOffsetTable as Array<[number, number]>;
+function exitCentreOffsetMeters(distanceMeters: number) {
+  if (distanceMeters <= exitTable[0][0]) return exitTable[0][1];
+  for (let i = 1; i < exitTable.length; i++) {
+    const [d1, o1] = exitTable[i];
+    const [d0, o0] = exitTable[i - 1];
+    if (distanceMeters <= d1) return o0 + (o1 - o0) * (distanceMeters - d0) / (d1 - d0);
+  }
+  return exitTable[exitTable.length - 1][1];
+}
+
+export function laneLateralMeters(distanceMeters: number, lane: number) {
+  return laneCentreOffsetMeters(distanceMeters) + lane * drive3d.lanes.widthMeters;
+}
+
+// Lateral position of the ego path: its lane, then (once `takeExit`) an eased
+// move from that lane into the exit ramp, following the ramp afterwards.
+const smoothStep = (t: number) => {
+  const u = Math.min(1, Math.max(0, t));
+  return u * u * (3 - 2 * u);
+};
+
+// After the exit the ramp becomes a wider road: extra lanes open up on its left
+// (the ego stays in the right lane) and a paved shoulder opens on its right.
+// 0 before the widening, 1 once it is complete.
+export function afterExitWidening(distanceMeters: number) {
+  const { widenFromMeters, widenOverMeters } = drive3d.afterExit;
+  return smoothStep((distanceMeters - widenFromMeters) / widenOverMeters);
+}
+
+// Lateral offset from the ego lane centre to the middle of the shoulder.
+export const pullOverOffsetMeters = drive3d.lanes.widthMeters / 2 + drive3d.afterExit.shoulderMeters / 2;
+
+// Traffic (on the highway) fades out once the ego has taken the exit.
+export function trafficVisibilityAfterExit(distanceMeters: number, takeExit: boolean) {
+  if (!takeExit) return 1;
+  const { hideTrafficFromMeters, hideTrafficOverMeters } = drive3d.afterExit;
+  return 1 - smoothStep((distanceMeters - hideTrafficFromMeters) / hideTrafficOverMeters);
+}
+
+export function egoLateralMeters(distanceMeters: number, lane: number, takeExit: boolean) {
+  const inLane = laneLateralMeters(distanceMeters, lane);
+  const exit = drive3d.exit;
+  if (!exit.enabled || !takeExit || distanceMeters <= exit.startMeters) return inLane;
+  const u = Math.min(1, (distanceMeters - exit.startMeters) / exit.blendMeters);
+  const w = u * u * (3 - 2 * u);
+  return inLane + (exitCentreOffsetMeters(distanceMeters) - inLane) * w;
+}
+
+// Ground pose at `distanceMeters` along the course with a given lateral offset.
+export function poseAtLateral(distanceMeters: number, lateral: number, anchor: LatLng): GroundPose {
+  const p = toLocal(pointAlongCourse(distanceMeters), anchor);
+  // right-hand unit vector of the travel direction
+  const rx = Math.cos(courseHeadingRad);
+  const ry = -Math.sin(courseHeadingRad);
+  return {
+    x: p.x + rx * lateral,
+    y: p.y + ry * lateral,
+    headingDeg: courseHeadingDeg,
+    headingRad: courseHeadingRad,
+  };
+}
+
+// Ground pose of a car `distanceMeters` along the course in lane `lane`
+// (0 = reference lane, -1 left, +1 right), relative to `anchor`.
+export function poseAt(distanceMeters: number, lane: number, anchor: LatLng): GroundPose {
+  return poseAtLateral(distanceMeters, laneLateralMeters(distanceMeters, lane), anchor);
+}
+
+// Navigation banner values derived from the ego position on the 3D course, so
+// distances shrink with what is on screen and reach 0 at the visible split.
+export function buildGuidance3d(
+  distanceMeters: number,
+  scenarioSeconds: number,
+  endSeconds: number,
+  arrivalTime: Date,
+): NavigationGuidanceData {
+  const segments = drive3d.guidance.segments;
+  const segment = segments.find((s) => distanceMeters < s.untilMeters) ?? segments[segments.length - 1];
+  // The last instruction repeats (same distance again) on a long drive instead
+  // of staying at 0 m.
+  const previousEnd = segments.length > 1 ? segments[segments.length - 2].untilMeters : 0;
+  const lastSpan = segments[segments.length - 1].targetMeters - previousEnd;
+  let remaining = segment.targetMeters - distanceMeters;
+  if (segment === segments[segments.length - 1] && remaining <= 0 && lastSpan > 0) {
+    remaining = ((remaining % lastSpan) + lastSpan) % lastSpan;
+  }
+  const endDistance = distanceAtSeconds(endSeconds);
+  const remainingSeconds = Math.max(0, endSeconds - scenarioSeconds);
+  return {
+    currentDistanceText: formatDistance(Math.max(0, remaining)),
+    instruction: segment.label,
+    currentManeuver: segment.maneuver,
+    nextDistanceText: segment.nextText,
+    nextManeuver: segment.nextManeuver,
+    durationText: formatDuration(remainingSeconds),
+    routeDetailsText: `${formatDistance(Math.max(0, endDistance - distanceMeters))} · ${formatArrivalTime(arrivalTime)}`,
+    labelText: segment.label,
+    icjcRemainingMeters: Math.max(0, drive3d.course.exitGoreMeters - distanceMeters),
+  };
+}
+
+// Ego distance along the course at `scenarioSeconds` into the drive: cruise
+// speed until just after the exit split, then an eased slow-down so the whole
+// 80 s drive stays inside the overpass-free straight (no loop / jump back).
+// The car stops just before the end of the course if the drive runs longer.
+export function distanceAtSeconds(scenarioSeconds: number) {
+  const { cruiseKmh, afterKmh, slowFromSeconds, slowOverSeconds } = drive3d.speed;
+  const v1 = cruiseKmh / 3.6;
+  const v2 = afterKmh / 3.6;
+  const t = Math.max(0, scenarioSeconds);
+  let d: number;
+  if (t <= slowFromSeconds) {
+    d = v1 * t;
+  } else if (t <= slowFromSeconds + slowOverSeconds) {
+    const u = t - slowFromSeconds;
+    d = v1 * slowFromSeconds + v1 * u + (v2 - v1) * u * u / (2 * slowOverSeconds);
+  } else {
+    d = v1 * slowFromSeconds + (v1 + v2) / 2 * slowOverSeconds + v2 * (t - slowFromSeconds - slowOverSeconds);
+  }
+  const roadEnd = drive3d.virtualRoad.enabled ? drive3d.virtualRoad.lengthMeters : courseLengthMeters;
+  return Math.min(d, roadEnd - drive3d.course.stopBeforeEndMeters);
+}
+
+// Stopping after the feature-problem notice: from `brakeFrom` (scenario s) the
+// car slows evenly to a stop over `stopOnNotice.brakeSeconds`. Returns the
+// distance and how much slower than cruise the car is now (m/s), so traffic
+// can keep driving past the stopped car.
+export function brakingAt(scenarioSeconds: number, brakeFrom: number) {
+  const base = distanceAtSeconds(brakeFrom);
+  const cruise = (distanceAtSeconds(brakeFrom + 0.1) - base) / 0.1;
+  const brake = drive3d.stopOnNotice.brakeSeconds;
+  const t = Math.min(brake, Math.max(0, scenarioSeconds - brakeFrom));
+  return {
+    distanceMeters: base + cruise * t - cruise * t * t / (2 * brake),
+    speedLossMs: cruise * t / brake,
+    // Move onto the shoulder while slowing down.
+    pullOverMeters: pullOverOffsetMeters * smoothStep(t / brake),
+  };
+}
+
+export type TrafficCar = {
+  rel: number;          // metres ahead (+) / behind (-) of the ego car
+  base: number;
+  lane: number;
+  speedDelta: number;   // m/s relative to the ego car
+  wobble: number;       // metres of slow back-and-forth
+  lead: boolean;        // the car directly ahead in the ego lane
+};
+
+export function createTraffic(): TrafficCar[] {
+  return drive3d.traffic.cars.map((car) => ({
+    rel: car.relMeters,
+    base: car.relMeters,
+    lane: car.lane,
+    speedDelta: car.speedDeltaMs,
+    wobble: "wobbleMeters" in car ? Number(car.wobbleMeters) : 0,
+    lead: "lead" in car && Boolean(car.lead),
+  }));
+}
+
+// Where the lead car should be (centre-to-centre metres ahead of the ego car).
+// It cruises at a comfortable gap, closes in just before the scripted
+// following-distance alert, follows the gaps on the alert card while the alert
+// is actually shown, and drops back as soon as the alert disappears.
+// `alertStartedAt` is the scenario time the alert appeared (null if it has not);
+// `alertEndedAt`/`gapAtAlertEnd` let it ease back out after the alert instead of
+// jumping.
+export function leadCarTargetRel(
+  scenarioSeconds: number,
+  alertActive: boolean,
+  alertStartedAt: number | null,
+  clockSeconds: number,
+  alertEndedAt: number | null = null,
+  gapAtAlertEnd: number = ALERT_OPEN_GAP,
+) {
+  const lead = drive3d.leadCar;
+  const alertStart = scenarioTiming.followingDistanceStartMs / 1000;
+  const alertEnd = alertStart + scenarioTiming.followingDistanceDisplayMs / 1000;
+  const cruise = lead.cruiseGapMeters + Math.sin(clockSeconds * 0.35) * lead.cruiseWobbleMeters;
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+
+  let gap: number;
+  if (alertActive) {
+    gap = alertGapMeters(scenarioSeconds - (alertStartedAt ?? scenarioSeconds));
+  } else if (
+    alertStartedAt === null &&
+    scenarioSeconds >= alertStart - lead.approachSeconds &&
+    scenarioSeconds < alertEnd
+  ) {
+    // closing in ahead of the alert, then holding until it actually shows
+    const t = smooth(Math.min(1, (scenarioSeconds - (alertStart - lead.approachSeconds)) / lead.approachSeconds));
+    gap = cruise + (ALERT_OPEN_GAP - cruise) * t;
+  } else if (alertEndedAt !== null && scenarioSeconds - alertEndedAt < lead.recoverSeconds) {
+    // the alert has just gone: drop back gradually to the cruise gap
+    const t = smooth((scenarioSeconds - alertEndedAt) / lead.recoverSeconds);
+    gap = gapAtAlertEnd + (cruise - gapAtAlertEnd) * t;
+  } else {
+    gap = cruise;
+  }
+  return gap + lead.carLengthMeters;
+}
+
+// Ego lane over time: stays in `lanes.egoLane`, then moves to `laneChange.toLane`
+// over `durationSeconds` starting at `startSeconds` (scenario time). Fractional
+// values place the car between lanes.
+// Scenario time (s) at which the ego car reaches `distanceMeters` (inverse of
+// distanceAtSeconds; it only ever increases, so a bisection is enough).
+export function secondsAtDistance(distanceMeters: number) {
+  let low = 0;
+  let high = 3600;
+  for (let i = 0; i < 40; i++) {
+    const mid = (low + high) / 2;
+    if (distanceAtSeconds(mid) < distanceMeters) low = mid;
+    else high = mid;
+  }
+  return high;
+}
+
+export function egoLaneAt(scenarioSeconds: number, startSeconds: number | null) {
+  const from = drive3d.lanes.egoLane;
+  const change = drive3d.laneChange;
+  if (!change.enabled || startSeconds === null || scenarioSeconds <= startSeconds) return from;
+  const t = Math.min(1, (scenarioSeconds - startSeconds) / change.durationSeconds);
+  const eased = t * t * (3 - 2 * t);
+  return from + (change.toLane - from) * eased;
+}
+
+export function stepTraffic(
+  cars: TrafficCar[],
+  dtSeconds: number,
+  clockSeconds: number,
+  leadTargetRel: number,
+  // Lanes the ego car occupies or is about to move into; other cars keep clear.
+  egoLanes: number[],
+  // How much slower than cruise the ego car is (m/s, while it stops): the
+  // other cars keep their speed, so they pull ahead and pass it.
+  egoSpeedLossMs = 0,
+) {
+  const { wrapAheadMeters, wrapBehindMeters, minGapMeters } = drive3d.traffic;
+  for (const car of cars) {
+    if (car.lead) {
+      // ease toward the scripted position instead of jumping
+      car.rel += (leadTargetRel - car.rel) * Math.min(1, dtSeconds * drive3d.leadCar.followRatePerSecond);
+      continue;
+    }
+    car.rel += (car.speedDelta + egoSpeedLossMs) * dtSeconds;
+    car.base += egoSpeedLossMs * dtSeconds;
+    if (car.wobble) car.rel = car.base + Math.sin(clockSeconds * 0.35) * car.wobble;
+    if (car.rel > wrapAheadMeters) {
+      car.base -= car.rel - (wrapBehindMeters + 5);
+      car.rel = wrapBehindMeters + 5;
+    }
+    if (car.rel < wrapBehindMeters) car.rel = wrapAheadMeters - 5;
+  }
+  // Cars sharing a lane keep a minimum gap (the follower is held back), and
+  // cars in the ego's lanes ease out of the way instead of overlapping it.
+  for (const lane of new Set(cars.map((car) => car.lane))) {
+    const inLane = cars.filter((car) => car.lane === lane).sort((a, b) => b.rel - a.rel);
+    for (let i = 1; i < inLane.length; i++) {
+      if (inLane[i - 1].rel - inLane[i].rel < minGapMeters) inLane[i].rel = inLane[i - 1].rel - minGapMeters;
+    }
+    if (egoLanes.some((egoLane) => Math.abs(egoLane - lane) < 0.9)) {
+      // Larger clearance around the ego car in the lane it is changing into.
+      const changeTarget = drive3d.laneChange.enabled && lane === drive3d.laneChange.toLane;
+      const ahead = changeTarget ? drive3d.laneChange.clearAheadMeters : minGapMeters;
+      const behind = changeTarget ? drive3d.laneChange.clearBehindMeters : minGapMeters;
+      for (const car of inLane) {
+        if (car.lead) continue;
+        if (car.rel >= 0 ? car.rel < ahead : -car.rel < behind) {
+          const clear = car.rel >= 0 ? ahead : -behind;
+          car.rel += (clear - car.rel) * Math.min(1, dtSeconds * 2);
+        }
+      }
+    }
+  }
+}
+
+export type DistanceStage = "normal" | "caution" | "danger";
+
+// Following-distance stage from the bumper-to-bumper gap to the lead car.
+export function distanceStageFor(gapMeters: number | null): DistanceStage {
+  const stages = drive3d.distanceStages;
+  if (gapMeters === null) return "normal";
+  if (gapMeters < stages.dangerBelowMeters) return "danger";
+  if (gapMeters < stages.cautionBelowMeters) return "caution";
+  return "normal";
+}
+
+export function trafficOpacity(relMeters: number) {
+  const { fadeFullMeters, fadeZeroMeters } = drive3d.traffic;
+  const r = Math.abs(relMeters);
+  if (r <= fadeFullMeters) return 1;
+  if (r >= fadeZeroMeters) return 0;
+  return 1 - (r - fadeFullMeters) / (fadeZeroMeters - fadeFullMeters);
+}

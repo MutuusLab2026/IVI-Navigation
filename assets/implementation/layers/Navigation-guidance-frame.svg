@@ -1,0 +1,12 @@
+<svg width="1920" height="1080" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Supplied SVG geometry copied from Driving-static-shell.svg; only fixed text paths are omitted. -->
+  <path d="M128 148C128 138.059 136.059 130 146 130H738C747.941 130 756 138.059 756 148V273C756 282.941 747.941 291 738 291H128V148Z" fill="#006A54" />
+  <path d="M128 291H344V371C344 380.941 335.941 389 326 389H146C136.059 389 128 380.941 128 371V291Z" fill="#015141" />
+  <path d="M128 291H344V371C344 380.941 335.941 389 326 389H146C136.059 389 128 380.941 128 371V291Z" fill="url(#next_step_gradient)" fill-opacity="0.2" />
+  <defs>
+    <linearGradient id="next_step_gradient" x1="236" y1="291" x2="236" y2="332.344" gradientUnits="userSpaceOnUse">
+      <stop stop-opacity="0.48" />
+      <stop offset="1" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+</svg>

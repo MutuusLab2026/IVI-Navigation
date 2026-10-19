@@ -1,0 +1,20 @@
+{
+  "home": {
+    "center": {
+      "lat": 37.5004908,
+      "lng": 127.0413631
+    },
+    "zoom": 18,
+    "heading": 0,
+    "tilt": 0
+  },
+  "driving": {
+    "center": {
+      "lat": 37.396804,
+      "lng": 127.101602
+    },
+    "zoom": 18,
+    "heading": 0,
+    "tilt": 45
+  }
+}
