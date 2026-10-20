@@ -1,50 +1,71 @@
 import { useEffect, useState } from "react";
 import App from "./App";
 
-type ScreenLayout = "single" | "ab";
+type RuntimeConfig = {
+  variant: "a" | "b";
+  view: "2d" | "3d";
+  port: number;
+  event: "a" | "b";
+};
 
-// Small heading above each half (tone of the RC-car policy dashboard: mono
-// variant chip + plain title on the dark background).
-function AbTitle({ variant, title }: { variant: string; title: string }) {
+type RuntimeState =
+  | { status: "loading" }
+  | { status: "ready"; config: RuntimeConfig }
+  | { status: "error"; message: string };
+
+function isRuntimeConfig(value: unknown): value is RuntimeConfig {
+  if (!value || typeof value !== "object") return false;
+  const config = value as Partial<RuntimeConfig>;
   return (
-    <div className="ab-title">
-      <span className="ab-title__chip">VARIANT {variant}</span>
-      <strong className="ab-title__text">{title}</strong>
-    </div>
+    (config.variant === "a" || config.variant === "b") &&
+    config.event === config.variant &&
+    config.view === (config.variant === "a" ? "2d" : "3d") &&
+    typeof config.port === "number"
   );
 }
 
-// Whole-screen layout chosen by the server: the standard single IVI screen, or
-// the A/B comparison where the entire IVI screen is shown twice side by side
-// (A: 2D navigation map, B: 3D driving view), both running the same scenario.
+// Each server owns one full-screen variant: port 4174 renders Variant A (2D)
+// and port 4175 renders Variant B (3D). The server exposes that choice so the
+// same production build can serve both.
 export default function Root() {
-  const [layout, setLayout] = useState<ScreenLayout>("single");
+  const [runtime, setRuntime] = useState<RuntimeState>({ status: "loading" });
 
   useEffect(() => {
-    const events = new EventSource("/events");
-    const updateLayout = (event: MessageEvent<string>) => {
-      if (event.data === "single" || event.data === "ab") setLayout(event.data);
-    };
-    events.addEventListener("layout", updateLayout as EventListener);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch("/runtime-config", { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const value: unknown = await response.json();
+        if (!isRuntimeConfig(value)) throw new Error("Invalid /runtime-config payload");
+        if (!cancelled) setRuntime({ status: "ready", config: value });
+      } catch (error) {
+        if (!cancelled) {
+          setRuntime({
+            status: "error",
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    })();
     return () => {
-      events.removeEventListener("layout", updateLayout as EventListener);
-      events.close();
+      cancelled = true;
     };
   }, []);
 
-  if (layout === "ab") {
+  if (runtime.status === "loading") {
+    return <div className="runtime-screen" aria-busy="true" />;
+  }
+
+  if (runtime.status === "error") {
     return (
-      <div className="ab-split">
-        <div className="ab-pane">
-          <AbTitle variant="A" title="2D 내비게이션" />
-          <App view="2d" primary={false} />
-        </div>
-        <div className="ab-pane">
-          <AbTitle variant="B" title="3D 내비게이션" />
-          <App view="3d" />
-        </div>
+      <div className="runtime-screen runtime-screen--error" role="alert">
+        <strong>IVI 화면 설정을 불러오지 못했습니다.</strong>
+        <span>서버가 실행 중인지 확인한 뒤 이 화면을 새로고침하세요.</span>
+        <code>{runtime.message}</code>
       </div>
     );
   }
-  return <App />;
+
+  return <App view={runtime.config.view} />;
 }

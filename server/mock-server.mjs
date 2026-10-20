@@ -11,10 +11,24 @@ const scenarioTiming = JSON.parse(
   readFileSync(join(rootDir, "config", "scenario-timing.json"), "utf8"),
 );
 const isDev = process.argv.includes("--dev");
+const requestedVariant = (process.env.IVI_VARIANT ?? "a").trim().toLowerCase();
+if (requestedVariant !== "a" && requestedVariant !== "b") {
+  console.error(`[IVI MOCK][ERROR] IVI_VARIANT must be "a" or "b" (received "${process.env.IVI_VARIANT}").`);
+  process.exit(1);
+}
+const variant = requestedVariant;
+const view = variant === "a" ? "2d" : "3d";
+// Variant A and B normally run as two processes on the same PC. Each process
+// owns one variant event (`a` or `b`) and one port.
+const defaultPort = variant === "a" ? 4174 : 4175;
 // Like the RC car server: reachable from other devices on the same network, so
-// the Operation Web (browser on any PC) can send triggers such as `ab`.
+// the Operation Web (browser on any PC) can send the variant trigger.
 const host = process.env.IVI_MOCK_HOST ?? "0.0.0.0";
-const port = Number.parseInt(process.env.IVI_MOCK_PORT ?? "4174", 10);
+const port = Number.parseInt(process.env.IVI_MOCK_PORT ?? String(defaultPort), 10);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  console.error(`[IVI MOCK][ERROR] Invalid IVI_MOCK_PORT: ${process.env.IVI_MOCK_PORT}`);
+  process.exit(1);
+}
 const drivingStates = new Set([
   "driving",
   "following-distance-alert",
@@ -26,11 +40,10 @@ const triggerRules = new Map([
   ["offer", { from: "default", to: "offer" }],
   ["offer-manual", { from: "default", to: "offer" }],
   ["driving", { from: null, to: "driving" }],
-  // A/B comparison (sent by the Operation Web when an A/B policy is activated,
-  // or by hand): from the home screen or after the Kill stop (Safe Default
-  // notice / destination screen) straight into a new drive, with the whole IVI
-  // screen split in two (A: 2D map, B: 3D view).
-  ["ab", { from: new Set(["default", "safe-default", "destination-overview"]), to: "driving" }],
+  // Variant A/B start events sent by the Operation Web when an A/B policy is
+  // activated: the A server accepts `a` (2D) and the B server accepts `b` (3D).
+  ["a", { from: new Set(["default", "safe-default", "destination-overview"]), to: "driving" }],
+  ["b", { from: new Set(["default", "safe-default", "destination-overview"]), to: "driving" }],
   ["distance-alert", { from: drivingStates, to: "following-distance-alert" }],
   ["icjc", { from: drivingStates, to: "icjc-approach" }],
   ["notification", { from: drivingStates, to: "feature-problem-notification" }],
@@ -49,9 +62,6 @@ let drivingSequenceTimers = [];
 let playbackStopHandled = false;
 let scenarioPhase = "idle";
 let safeDefaultReceived = false;
-// Whole-screen layout: "single" (standard) or "ab" (A/B split), until the next
-// reset or driving trigger.
-let screenLayout = "single";
 const transientRules = new Map([
   ["icjc-approach", { dismissAfterMs: scenarioTiming.icjcDisplayMs, exitBeforeMs: 0 }],
   ["following-distance-alert", {
@@ -214,7 +224,11 @@ let rcLink;
 const server = createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
 
-  if (url.pathname === "/mock/trigger" || url.pathname === "/health") {
+  if (
+    url.pathname === "/mock/trigger" ||
+    url.pathname === "/health" ||
+    url.pathname === "/runtime-config"
+  ) {
     allowCors(request, response);
     if (request.method === "OPTIONS") {
       response.writeHead(204);
@@ -233,7 +247,20 @@ const server = createServer(async (request, response) => {
       playbackStopped: playbackStopHandled,
       safeDefaultReceived,
       rcLink: rcLink?.status,
-      screenLayout,
+      variant,
+      view,
+      port,
+      acceptedEvent: variant,
+    });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/runtime-config") {
+    sendJson(response, 200, {
+      variant,
+      view,
+      port,
+      event: variant,
     });
     return;
   }
@@ -245,7 +272,6 @@ const server = createServer(async (request, response) => {
       Connection: "keep-alive",
     });
     clients.add(response);
-    response.write(`event: layout\ndata: ${screenLayout}\n\n`);
     response.write(`event: scenario\ndata: ${currentState}\n\n`);
     request.on("close", () => clients.delete(response));
     return;
@@ -254,6 +280,26 @@ const server = createServer(async (request, response) => {
   if (request.method === "POST" && url.pathname === "/mock/trigger") {
     try {
       const payload = await readJson(request);
+      if (payload.event === "ab") {
+        sendJson(response, 400, {
+          error:
+            'The "ab" event was replaced by separate server events. Send "a" to the A server (2D) and "b" to the B server (3D).',
+          allowed: [...triggerRules.keys()],
+        });
+        return;
+      }
+      if ((payload.event === "a" || payload.event === "b") && payload.event !== variant) {
+        console.error(
+          `[IVI MOCK] rejected variant event=${payload.event} variant=${variant} from=${request.socket.remoteAddress ?? "unknown"}`,
+        );
+        sendJson(response, 409, {
+          error: `This is the Variant ${variant.toUpperCase()} server; it accepts only the "${variant}" variant event.`,
+          variant,
+          acceptedEvent: variant,
+          receivedEvent: payload.event,
+        });
+        return;
+      }
       const rule = triggerRules.get(payload.event);
       if (!rule) {
         sendJson(response, 400, {
@@ -278,18 +324,11 @@ const server = createServer(async (request, response) => {
         });
         return;
       }
-      if (["reset", "driving", "ab"].includes(payload.event)) {
+      if (["reset", "driving", "a", "b"].includes(payload.event)) {
         playbackStopHandled = false;
-        const layout = payload.event === "ab" ? "ab" : "single";
-        if (layout !== screenLayout) {
-          screenLayout = layout;
-          broadcastEvent("layout", layout);
-        }
-      }
-      if (payload.event === "reset") clearActivationAppliedTimer();
-      if (["reset", "driving", "ab"].includes(payload.event)) {
         safeDefaultReceived = false;
       }
+      if (payload.event === "reset") clearActivationAppliedTimer();
       if (payload.event === "kill") safeDefaultReceived = true;
       if (payload.event === "destination") playbackStopHandled = true;
       if (["reset", "destination", "kill", "report"].includes(payload.event)) {
@@ -302,11 +341,13 @@ const server = createServer(async (request, response) => {
             ? "offer"
           : payload.event === "destination"
             ? "destination-ready"
-            : payload.event === "ab"
+            : (payload.event === "a" || payload.event === "b")
               ? "driving"
               : payload.event;
       broadcast(rule.to, `operator-${payload.event}`);
-      if (payload.event === "driving" || payload.event === "ab") scheduleDrivingSequence();
+      if (payload.event === "driving" || payload.event === "a" || payload.event === "b") {
+        scheduleDrivingSequence();
+      }
       console.log(`[IVI MOCK] applied trigger event=${payload.event} from=${caller} state=${currentState}`);
       sendJson(response, 200, { status: "ok", state: currentState });
     } catch {
@@ -403,7 +444,7 @@ process.once("SIGTERM", () => {
 
 server.on("error", async (error) => {
   if (error.code === "EADDRINUSE") {
-    console.error(`[IVI MOCK][ERROR] http://${host}:${port} is already in use.`);
+    console.error(`[IVI MOCK][ERROR] Variant ${variant.toUpperCase()} http://${host}:${port} is already in use.`);
     console.error("[IVI MOCK][ERROR] Stop the existing listener or set IVI_MOCK_PORT to another port.");
     await vite?.close();
     process.exit(1);
@@ -414,6 +455,7 @@ server.on("error", async (error) => {
 
 server.listen(port, host, () => {
   console.log(`[IVI MOCK] ${isDev ? "development" : "production"} server`);
+  console.log(`[IVI MOCK] variant=${variant.toUpperCase()} view=${view} event=${variant}`);
   console.log(`[IVI MOCK] http://${host}:${port}`);
   if (host === "0.0.0.0") {
     // Addresses other devices (Operation Web) can use for POST /mock/trigger.
@@ -421,13 +463,23 @@ server.listen(port, host, () => {
       .filter((entry) => entry && entry.family === "IPv4" && !entry.internal)
       .map((entry) => `http://${entry.address}:${port}/mock/trigger`);
     console.log(`[IVI MOCK] screen: http://127.0.0.1:${port}`);
-    for (const address of lan) console.log(`[IVI MOCK] trigger from network: POST ${address}`);
+    for (const address of lan) {
+      console.log(`[IVI MOCK] trigger from network: POST ${address} {"event":"${variant}"}`);
+    }
   }
   console.log("[IVI MOCK] mode=direct-trigger");
   rcLink = subscribeRcEvents({
     url: process.env.IVI_RC_EVENTS_URL ?? "http://192.168.219.100:8080/ivi/events",
     onEvent: ({ event, requestId }) => {
+      if ((event === "a" || event === "b") && event !== variant) {
+        console.error(`[RC LINK] ignored variant event=${event} variant=${variant} request=${requestId}`);
+        return;
+      }
       const rule = triggerRules.get(event);
+      if (!rule) {
+        console.error(`[RC LINK] unsupported event=${event} request=${requestId}`);
+        return;
+      }
       const valid = rule.from instanceof Set ? rule.from.has(currentState) : currentState === rule.from;
       if (!valid) {
         console.error(`[RC LINK] rejected event=${event} request=${requestId} state=${currentState}`);

@@ -127,15 +127,11 @@ const toBannerManeuver = (maneuver: string): BannerManeuver =>
   /RIGHT/i.test(maneuver) ? "RIGHT" : /LEFT/i.test(maneuver) ? "LEFT" : "STRAIGHT";
 
 type AppProps = {
-  // Driving map: "3d" (standard) or "2d" (A/B view A).
+  // Driving map: "2d" on the Variant A server, "3d" on the Variant B server.
   view?: "3d" | "2d";
-  // Only the primary screen reports the drive's automatic actions (playback
-  // stop, IC/JC progress, kill after the stop) to the server; in the A/B split
-  // the second screen runs the same drive without reporting it twice.
-  primary?: boolean;
 };
 
-export default function App({ view = "3d", primary = true }: AppProps) {
+export default function App({ view = "3d" }: AppProps) {
   const [scenario, setScenario] = useState<ScenarioState>("default");
   const [navigationGuidance, setNavigationGuidance] =
     useState<NavigationGuidanceData>(guidancePreview);
@@ -156,7 +152,6 @@ export default function App({ view = "3d", primary = true }: AppProps) {
       distanceMeters: number;
     }) => {
       setDrivingReport(buildDrivingReport(durationSeconds, distanceMeters));
-      if (!primary) return;
       void fetch("/mock/action/playback-stopped", { method: "POST" }).then(
         (response) => {
           if (!response.ok) {
@@ -167,7 +162,7 @@ export default function App({ view = "3d", primary = true }: AppProps) {
         console.error("[IVI MOCK] Playback-stop action failed.", error);
       });
     },
-    [primary],
+    [],
   );
 
   const handleProgressChange = useCallback(
@@ -186,7 +181,6 @@ export default function App({ view = "3d", primary = true }: AppProps) {
   // Car stopped after the feature-problem notice: switch to Safe Default (kill)
   // on its own, as the demo would after the driver has pulled over.
   const handleStoppedForNotice = useCallback(() => {
-    if (!primary) return;
     void fetch("/mock/trigger", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -196,10 +190,9 @@ export default function App({ view = "3d", primary = true }: AppProps) {
     }).catch((error: unknown) => {
       console.error("[IVI MOCK] Automatic kill after stop failed.", error);
     });
-  }, [primary]);
+  }, []);
 
   const handleIcjcApproach = useCallback(() => {
-    if (!primary) return;
     void fetch("/mock/action/icjc-progress", { method: "POST" }).then(
       (response) => {
         if (!response.ok) {
@@ -209,7 +202,7 @@ export default function App({ view = "3d", primary = true }: AppProps) {
     ).catch((error: unknown) => {
       console.error("[IVI MOCK] IC/JC progress action failed.", error);
     });
-  }, [primary]);
+  }, []);
 
   useEffect(() => {
     const events = new EventSource("/events");

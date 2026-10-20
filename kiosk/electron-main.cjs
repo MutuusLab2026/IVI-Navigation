@@ -1,7 +1,9 @@
 const { app, BrowserWindow } = require("electron");
 const { writeFile } = require("node:fs/promises");
 
-const defaultUrl = "http://127.0.0.1:4174";
+const variant = process.env.IVI_VARIANT === "b" ? "b" : "a";
+const defaultPort = process.env.IVI_MOCK_PORT ?? (variant === "b" ? "4175" : "4174");
+const defaultUrl = `http://127.0.0.1:${defaultPort}`;
 const targetUrl = process.env.IVI_KIOSK_URL || defaultUrl;
 const smokeTest = process.argv.includes("--smoke-test");
 const smokeScreenshot =
@@ -54,7 +56,7 @@ app.whenReady().then(async () => {
     return;
   }
 
-  console.log(`[IVI KIOSK] url=${targetUrl}`);
+  console.log(`[IVI KIOSK] variant=${variant.toUpperCase()} url=${targetUrl}`);
   await window.loadURL(targetUrl);
 });
 

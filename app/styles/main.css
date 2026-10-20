@@ -27,64 +27,49 @@ body,
 
 .scene-layers {
   position: relative;
-  /* 100% of the stage: the whole window, or half of it in the A/B split. */
+  /* 100% of the stage: the full browser window. */
   width: min(100%, calc(100vh * 16 / 9));
   aspect-ratio: 16 / 9;
   container-type: inline-size;
 }
 
-/* A/B comparison: the entire IVI screen twice, side by side (A left: 2D map,
-   B right: 3D view). */
-.ab-split {
+.runtime-screen {
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
   width: 100vw;
   height: 100vh;
+  padding: 2rem;
   background: #000;
-}
-
-.ab-pane {
-  position: relative;
-  width: 50vw;
-}
-
-.ab-pane > .scene-stage {
-  width: 50vw;
-}
-
-/* Heading in the dark band above each half (RC-car dashboard tone). */
-.ab-title {
-  position: absolute;
-  z-index: 1;
-  left: 1.6vw;
-  /* just above the half screen (its height is 9/16 of its width) */
-  bottom: calc(50% + min(50vw, 100vh * 16 / 9) * 9 / 32 + 1.1vw);
-  display: flex;
-  align-items: center;
-  gap: 0.75vw;
-  font-family: Inter, Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
-  letter-spacing: -0.018em;
-  pointer-events: none;
-}
-
-.ab-title__chip {
-  padding: 0.35vw 0.5vw;
-  border: 1px solid rgba(87, 148, 242, 0.5);
-  border-radius: 3px;
-  background: rgba(87, 148, 242, 0.09);
-  color: #9cc1fb;
-  font: 650 0.68vw/1 "Roboto Mono", Consolas, monospace;
-  letter-spacing: 0.06em;
-}
-
-.ab-title__text {
   color: #f4f5f5;
-  font-size: 1.45vw;
-  font-weight: 550;
-  line-height: 1.12;
-  letter-spacing: -0.035em;
+  text-align: center;
+  font-family: Inter, Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
 }
 
-/* 2D map (A/B view A): navigation puck fixed at the map centre. */
+.runtime-screen--error strong {
+  font-size: 1.35rem;
+  font-weight: 600;
+}
+
+.runtime-screen--error span {
+  color: #b8bcc2;
+  font-size: 0.95rem;
+}
+
+.runtime-screen--error code {
+  max-width: min(90vw, 48rem);
+  padding: 0.5rem 0.7rem;
+  border: 1px solid rgba(87, 148, 242, 0.35);
+  border-radius: 4px;
+  background: rgba(87, 148, 242, 0.08);
+  color: #9cc1fb;
+  font: 0.8rem/1.4 "Roboto Mono", Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+/* 2D map (Variant A): navigation puck fixed at the map centre. */
 .drive-2d-puck {
   position: absolute;
   left: 50%;
