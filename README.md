@@ -109,7 +109,9 @@ distance-alert | icjc | notification | destination | kill | report
 1. **기능제어·Kill Switch(시나리오 1)**: B(4175, 3D)만 실행한다. 기존 3D 주행
    화면이 B이므로 A는 띄우지 않는다.
 2. **시나리오 1 종료 후**: `.\TRIGGER.cmd reset b`로 B를 초기 화면으로 되돌린다.
-   `report` 상태로 남으면 A/B의 `b` 이벤트가 `409`로 거부된다.
+   `report`는 자동 전송되지 않으므로 보통 `destination-overview`에서 끝나지만,
+   초기 화면부터 다시 시작하려면 초기화한다. B가 `report`·`driving`·알림 상태이면
+   A/B의 `b` 이벤트가 `409`로 거부된다.
 3. **A/B Test 직전**: `RUN-A-PC.cmd`로 A(4174, 2D)를 추가 실행하고 두 화면을
    배치한다. A는 새로 시작하므로 기본 화면이다.
 4. **A/B Test**: Web에서 정책을 활성화하면 `a`는 A(4174), `b`는 B(4175)로 각각
@@ -128,7 +130,9 @@ reset → offer → 수락 Touch → 적용 중(2초) → 완료 확인 Touch �
 → 8초 전방 안전거리 카드(주의 → 11초 위험 → 주의 → 정상, 12초 표시) → 23.5초 IC·JC 안내
 → 25.5초 우측 차로 이동 → 약 32.5초 진출로 진입
 → 진출로를 따라 계속 직진 → notification(Web Kill 후 RC카가 자동 전송, 또는 Trigger)
-→ 3초 뒤 서서히 정차(3D 유지) → 정차 2초 뒤 자동 kill → report
+→ 3초 뒤 서서히 정차(3D 유지) → 정차 2초 뒤 자동 kill → Safe Default 표시
+→ Safe Default 8초 후 목적지 화면(destination-overview)으로 자동 복귀
+→ `report`는 필요할 때 직접 Trigger로 실행
 ```
 
 - `distance-alert`와 `icjc`는 각각 10초 표시 후 주행 화면으로 복귀한다.
@@ -136,14 +140,16 @@ reset → offer → 수락 Touch → 적용 중(2초) → 완료 확인 Touch �
   주변 차량은 진출 직후 사라진다.
 - 기능 이상 알림은 RC카(Jetson)가 보내거나 `notification` Trigger로 호출한다. 알림이
   뜨고 3초 뒤 차가 6초에 걸쳐 오른쪽 갓길로 들어가며 멈추고(3D 유지), 멈춘 뒤 2초가
-  지나면 `kill`(Safe Default)을 자동으로 호출한다.
+  지나면 `kill`(Safe Default)을 자동으로 호출한다. Safe Default는 8초 표시한 뒤
+  목적지 화면(`destination-overview`)으로 자동 복귀한다. 복귀 후 `report`를 보낸다.
 - `driving`은 초기 화면, 체험권 화면, 목적지 화면 등을 포함해 어느 상태에서든 바로
   주행 화면으로 전환한다. `distance-alert`와 `icjc`는 계속 주행 상태에서만 허용한다.
 - 확인용: 주소 끝에 `?from=50`처럼 초를 붙이면 일반 주행을 그 시점부터 시작한다.
 - `destination`을 보내면 현재 주행 위치와 관계없이 목적지 전체 지도 화면으로 즉시
   이동한다.
-- Kill/Safe Default 안내는 자동 표시하지 않는다. 정차 안내 화면 또는 목적지 화면에서
-  `kill` Trigger를 보내며, 안내가 사라진 후 `report`를 보낸다.
+- 기능 이상 알림 후 정차하면 `kill`(Safe Default)이 자동 실행된다. 목적지 화면에서는
+  자동 실행되지 않으므로 필요하면 `kill` Trigger를 보낸다. Safe Default가 사라져
+  목적지 화면으로 복귀한 후 `report`를 보낸다.
 
 ## 3D 주행 화면
 

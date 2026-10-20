@@ -41,8 +41,9 @@ Variant B(3D)가 `http://127.0.0.1:4175`에서 실행된다. 시작 로그에
 ### A/B 두 서버 화면
 
 시나리오 1(기능제어·Kill Switch)은 B(4175, 3D)만 실행한다. 시나리오 1이 끝나면
-B를 초기화한 뒤 A를 추가한다. B가 `report` 상태로 남으면 `b` 이벤트가 `409`로
-거부된다.
+B를 초기화한 뒤 A를 추가한다. `report`는 자동 전송되지 않아 보통
+`destination-overview`에서 끝난다. B가 `report`·`driving`·알림 상태이면 `b`
+이벤트가 `409`로 거부된다.
 
 실제 시연에서는 Operation Web이 A/B 정책 활성화 때 두 주소로 각각 요청한다.
 
@@ -72,8 +73,8 @@ Web 없이 수동으로 확인할 때는 다음을 실행한다.
 `.\TRIGGER.cmd a`, `.\TRIGGER.cmd b`를 사용한다.
 
 `ab` 이후 흐름은 일반 주행과 같다(안전거리 카드, IC·JC, notification → 정차 → 자동
-kill → report). 각 서버가 자기 화면의 자동 동작을 수행하므로, 공통 이벤트는 양쪽에
-보내야 한다.
+kill). `report`는 자동 전송되지 않아 필요할 때 직접 보낸다. 각 서버가 자기 화면의
+자동 동작을 수행하므로, 공통 이벤트는 양쪽에 보내야 한다.
 
 ```powershell
 .\TRIGGER.cmd notification   # 두 서버
@@ -242,7 +243,9 @@ A/B Test에 들어간다.
 A/B 서버 두 개 실행 → Kiosk 두 개 실행 → reset
 → offer → 1회 체험하기 Touch → 적용 중 2초 → 확인 Touch → (활성화 화면에서) driving
 → 자동 전방 안전거리 카드(8초, 11초 위험) → 자동 IC·JC(23.5초, 차로 변경 25.5초)·진출로 진입(32.5초) → 계속 직진
-→ notification(Web Kill 후 RC카 자동 또는 수동 Trigger) → 3초 뒤 정차(3D 유지) → 정차 2초 뒤 자동 kill → report
+→ notification(Web Kill 후 RC카 자동 또는 수동 Trigger) → 3초 뒤 정차(3D 유지) → 정차 2초 뒤 자동 kill
+→ Safe Default 8초 표시 → 목적지 화면으로 자동 복귀
+→ report는 목적지 화면 복귀 후 필요할 때 직접 Trigger로 실행
 ```
 
 이 버전은 Vehicle Runtime, OpenFeature, Unleash SDK 및 Policy Mock을 실행하거나

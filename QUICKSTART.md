@@ -27,8 +27,10 @@ VITE_GOOGLE_MAP_ID_3D=
 
 - **기능제어·Kill Switch(시나리오 1)**: `RUN-B-PC.cmd`만 실행한다. B(4175, 3D)가
   기존 주행 화면이며 A는 필요 없다.
-- **시나리오 1 종료 후**: `.\TRIGGER.cmd reset b`로 B를 초기화한다. B가 `report`
-  상태로 남으면 A/B의 `b` 이벤트가 `409`로 거부된다.
+- **시나리오 1 종료 후**: `.\TRIGGER.cmd reset b`로 B를 초기화한다. `report`는
+  자동 전송되지 않으므로 보통 `destination-overview`에서 끝나지만, 초기 화면부터
+  다시 시작하려면 초기화한다. B가 `report`·`driving`·알림 상태이면 A/B의 `b`가
+  `409`로 거부된다.
 - **A/B Test 직전**: `RUN-A-PC.cmd`를 실행해 A(4174, 2D)를 추가하고 두 화면을
   배치한다. Web에서 정책을 활성화하면 `a`→A, `b`→B로 전송된다.
 
@@ -81,7 +83,8 @@ reset
 → 필요 시 notification
 → notification이 올 때까지 계속 주행(30분 뒤 목적지, `destination`으로 앞당길 수 있음)
 → 정차 후 자동 kill
-→ 알림 종료 후 report
+→ Safe Default 8초 표시 → 목적지 화면으로 자동 복귀
+→ 알림 종료 후 report(필요할 때 직접 실행)
 ```
 
 A/B 비교는 초기 화면, Kill 정차 뒤 Safe Default 안내, 목적지 화면에서 시작할 수
