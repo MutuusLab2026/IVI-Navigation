@@ -314,16 +314,6 @@ body,
   height: calc(70 / 1080 * 100%);
 }
 
-.trial-active-subscription-button {
-  fill: #e0e9f4;
-}
-
-.trial-active-subscription-action {
-  fill: #25344a;
-  font-size: 18px;
-  font-weight: 400;
-}
-
 .open-navigation {
   left: calc(759 / 1920 * 100%);
   top: calc(972 / 1080 * 100%);

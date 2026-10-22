@@ -204,9 +204,9 @@ export function brakingAt(scenarioSeconds: number, brakeFrom: number) {
 
 export type TrafficCar = {
   rel: number;          // metres ahead (+) / behind (-) of the ego car
-  base: number;
   lane: number;
-  speedDelta: number;   // m/s relative to the ego car
+  speedDelta: number;   // preferred m/s relative to the ego car
+  velocityDelta: number;// current relative speed, acceleration limited
   wobble: number;       // metres of slow back-and-forth
   lead: boolean;        // the car directly ahead in the ego lane
 };
@@ -214,9 +214,9 @@ export type TrafficCar = {
 export function createTraffic(): TrafficCar[] {
   return drive3d.traffic.cars.map((car) => ({
     rel: car.relMeters,
-    base: car.relMeters,
     lane: car.lane,
     speedDelta: car.speedDeltaMs,
+    velocityDelta: car.speedDeltaMs,
     wobble: "wobbleMeters" in car ? Number(car.wobbleMeters) : 0,
     lead: "lead" in car && Boolean(car.lead),
   }));
@@ -301,41 +301,91 @@ export function stepTraffic(
   egoSpeedLossMs = 0,
 ) {
   const { wrapAheadMeters, wrapBehindMeters, minGapMeters } = drive3d.traffic;
+  const motion = drive3d.traffic.motion;
+  const approach = (current: number, target: number, upRate: number, downRate: number) => {
+    const limit = (target >= current ? upRate : downRate) * dtSeconds;
+    return current + Math.max(-limit, Math.min(limit, target - current));
+  };
+  const clampSpeed = (speed: number) => Math.max(
+    -motion.maxRelativeSpeedMs,
+    Math.min(motion.maxRelativeSpeedMs, speed),
+  );
+
+  // The warning lead car still follows the scripted safety-distance curve, but
+  // it now reaches each target through an acceleration-limited velocity. This
+  // removes the visible stop/jump when the displayed distance changes a step.
   for (const car of cars) {
-    if (car.lead) {
-      // ease toward the scripted position instead of jumping
-      car.rel += (leadTargetRel - car.rel) * Math.min(1, dtSeconds * drive3d.leadCar.followRatePerSecond);
-      continue;
-    }
-    car.rel += (car.speedDelta + egoSpeedLossMs) * dtSeconds;
-    car.base += egoSpeedLossMs * dtSeconds;
-    if (car.wobble) car.rel = car.base + Math.sin(clockSeconds * 0.35) * car.wobble;
-    if (car.rel > wrapAheadMeters) {
-      car.base -= car.rel - (wrapBehindMeters + 5);
-      car.rel = wrapBehindMeters + 5;
-    }
-    if (car.rel < wrapBehindMeters) car.rel = wrapAheadMeters - 5;
+    if (!car.lead) continue;
+    const error = leadTargetRel - car.rel;
+    const targetVelocity = Math.max(
+      -drive3d.leadCar.maxRelativeSpeedMs,
+      Math.min(drive3d.leadCar.maxRelativeSpeedMs, error * drive3d.leadCar.positionGainPerSecond),
+    );
+    car.velocityDelta = approach(
+      car.velocityDelta,
+      targetVelocity,
+      drive3d.leadCar.maxAccelerationMs2,
+      drive3d.leadCar.maxAccelerationMs2,
+    );
+    car.rel += car.velocityDelta * dtSeconds;
   }
-  // Cars sharing a lane keep a minimum gap (the follower is held back), and
-  // cars in the ego's lanes ease out of the way instead of overlapping it.
+
+  // Ordinary traffic reacts by changing speed, never by being placed at a new
+  // visible position. Car-following and ego-lane clearance therefore remain
+  // continuous even during the lane change and the final pull-over.
   for (const lane of new Set(cars.map((car) => car.lane))) {
     const inLane = cars.filter((car) => car.lane === lane).sort((a, b) => b.rel - a.rel);
-    for (let i = 1; i < inLane.length; i++) {
-      if (inLane[i - 1].rel - inLane[i].rel < minGapMeters) inLane[i].rel = inLane[i - 1].rel - minGapMeters;
-    }
-    if (egoLanes.some((egoLane) => Math.abs(egoLane - lane) < 0.9)) {
-      // Larger clearance around the ego car in the lane it is changing into.
-      const changeTarget = drive3d.laneChange.enabled && lane === drive3d.laneChange.toLane;
-      const ahead = changeTarget ? drive3d.laneChange.clearAheadMeters : minGapMeters;
-      const behind = changeTarget ? drive3d.laneChange.clearBehindMeters : minGapMeters;
-      for (const car of inLane) {
-        if (car.lead) continue;
-        if (car.rel >= 0 ? car.rel < ahead : -car.rel < behind) {
-          const clear = car.rel >= 0 ? ahead : -behind;
-          car.rel += (clear - car.rel) * Math.min(1, dtSeconds * 2);
+    const egoLaneOccupied = egoLanes.some((egoLane) => Math.abs(egoLane - lane) < 0.9);
+    const changeTarget = drive3d.laneChange.enabled && lane === drive3d.laneChange.toLane;
+    const aheadClearance = changeTarget ? drive3d.laneChange.clearAheadMeters : minGapMeters;
+    const behindClearance = changeTarget ? drive3d.laneChange.clearBehindMeters : minGapMeters;
+
+    for (let i = 0; i < inLane.length; i++) {
+      const car = inLane[i];
+      if (car.lead) continue;
+
+      // A small velocity wobble is continuous; it no longer overwrites the
+      // integrated position of the vehicle on every frame.
+      let desiredVelocity = car.speedDelta +
+        Math.cos(clockSeconds * 0.35) * car.wobble * 0.35;
+      const vehicleAhead = i > 0 ? inLane[i - 1] : null;
+      if (vehicleAhead) {
+        const gapError = vehicleAhead.rel - car.rel - minGapMeters;
+        const followVelocity = vehicleAhead.velocityDelta +
+          gapError * motion.gapResponsePerSecond;
+        desiredVelocity = Math.min(desiredVelocity, followVelocity);
+      }
+
+      if (egoLaneOccupied) {
+        if (car.rel >= 0 && car.rel < aheadClearance * 1.6) {
+          desiredVelocity = Math.max(
+            desiredVelocity,
+            (aheadClearance - car.rel) * motion.egoClearanceResponsePerSecond,
+          );
+        } else if (car.rel < 0 && -car.rel < behindClearance * 1.6) {
+          desiredVelocity = Math.min(
+            desiredVelocity,
+            -(behindClearance + car.rel) * motion.egoClearanceResponsePerSecond,
+          );
         }
       }
+
+      car.velocityDelta = approach(
+        car.velocityDelta,
+        clampSpeed(desiredVelocity),
+        motion.maxAccelerationMs2,
+        motion.maxDecelerationMs2,
+      );
+      car.rel += (car.velocityDelta + egoSpeedLossMs) * dtSeconds;
     }
+  }
+
+  // Recycling happens only beyond the fully transparent range, so the jump is
+  // never visible. Preserve each car's velocity for a natural re-entry.
+  for (const car of cars) {
+    if (car.lead) continue;
+    if (car.rel > wrapAheadMeters) car.rel = wrapBehindMeters + 1;
+    else if (car.rel < wrapBehindMeters) car.rel = wrapAheadMeters - 1;
   }
 }
 

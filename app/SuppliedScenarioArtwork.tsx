@@ -75,9 +75,6 @@ function ActiveTypography({ exiting }: { exiting: boolean }) {
       <text className="supplied-banner-state" x="95" y="715">1회 체험권 사용 중</text>
       <text className="supplied-banner-detail" x="95" y="765">사용 일자 · 2026-10-07</text>
       <text className="supplied-banner-detail" x="95" y="810">사용 기능 · 주행 지원 3개 기능</text>
-      <text className="supplied-banner-detail" x="95" y="865">기존 사용</text>
-      <rect className="trial-active-subscription-button" x="195" y="832" width="140" height="46" rx="8" />
-      <text className="trial-active-subscription-action" x="265" y="863" textAnchor="middle">구독 전환</text>
     </svg>
   );
 }

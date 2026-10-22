@@ -132,7 +132,9 @@
     "approachSeconds": 4,
     "recoverSeconds": 5,
     "carLengthMeters": 4.6,
-    "followRatePerSecond": 1.6
+    "positionGainPerSecond": 1.1,
+    "maxRelativeSpeedMs": 4.5,
+    "maxAccelerationMs2": 2.4
   },
   "traffic": {
     "enabled": true,
@@ -141,6 +143,13 @@
     "minGapMeters": 11,
     "wrapAheadMeters": 30,
     "wrapBehindMeters": -26,
+    "motion": {
+      "maxRelativeSpeedMs": 4.5,
+      "maxAccelerationMs2": 0.9,
+      "maxDecelerationMs2": 1.8,
+      "gapResponsePerSecond": 0.55,
+      "egoClearanceResponsePerSecond": 0.7
+    },
     "cars": [
       {
         "relMeters": 28,
