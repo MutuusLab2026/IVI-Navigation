@@ -25,8 +25,8 @@ const COMMON_EVENTS = Object.freeze([
   "report",
 ]);
 const COMMON_EVENT_SET = new Set(COMMON_EVENTS);
-const ALLOWED_EVENTS = new Set(["start", "a", "b", ...COMMON_EVENTS]);
-const ALLOWED_FIELDS = new Set(["event", "variant", "instance"]);
+const ALLOWED_EVENTS = new Set(["start", "ab", "a", "b", ...COMMON_EVENTS]);
+const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio"]);
 const MAX_BODY_BYTES = 16_384;
 const CORS_ORIGIN = process.env.IVI_DISPATCH_CORS_ORIGIN ?? "*";
 
@@ -121,14 +121,14 @@ async function probeInstance(instance) {
   }
 }
 
-async function forwardToInstance(instance, event) {
+async function forwardToInstance(instance, event, extra = undefined) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FORWARD_TIMEOUT_MS);
   try {
     const response = await fetch(`${instance.url}/mock/trigger`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event }),
+      body: JSON.stringify(extra ? { event, ...extra } : { event }),
       signal: controller.signal,
     });
     const payload = await response.json().catch(() => ({}));
@@ -180,11 +180,35 @@ function parseTriggerBody({ entry, body }) {
   if (variant && instance) {
     throw new HttpError(400, "INVALID_TARGET", "Use either variant or instance, not both");
   }
-  return { event: body.event.trim().toLowerCase(), variant, instance };
+
+  let ratio;
+  if (body.ratio !== undefined) {
+    if (!body.ratio || typeof body.ratio !== "object" || Array.isArray(body.ratio)) {
+      throw new HttpError(400, "INVALID_RATIO", '"ratio" must be an object with a and b');
+    }
+    const unknownRatioField = Object.keys(body.ratio).find((key) => key !== "a" && key !== "b");
+    if (unknownRatioField) {
+      throw new HttpError(400, "INVALID_RATIO", `Unknown ratio field: ${unknownRatioField}`);
+    }
+    const a = Number(body.ratio.a);
+    const b = Number(body.ratio.b);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b < 0 || a > 100 || b > 100) {
+      throw new HttpError(400, "INVALID_RATIO", '"ratio.a" and "ratio.b" must be 0..100');
+    }
+    if (Math.abs(a + b - 100) > 0.5) {
+      throw new HttpError(400, "INVALID_RATIO", '"ratio.a" + "ratio.b" must be 100');
+    }
+    ratio = { a, b };
+  }
+  if (ratio && body.event.trim().toLowerCase() !== "ab") {
+    throw new HttpError(400, "INVALID_RATIO", '"ratio" is only valid with event "ab"');
+  }
+
+  return { event: body.event.trim().toLowerCase(), variant, instance, ratio };
 }
 
 async function buildPlan({ entry, body, topology }) {
-  const { event, variant, instance } = parseTriggerBody({ entry, body });
+  const { event, variant, instance, ratio } = parseTriggerBody({ entry, body });
   if (!ALLOWED_EVENTS.has(event)) {
     throw new HttpError(400, "UNSUPPORTED_EVENT", `Unsupported event: ${event}`, {
       supportedEvents: [...ALLOWED_EVENTS],
@@ -213,6 +237,38 @@ async function buildPlan({ entry, body, topology }) {
     }
     return target;
   };
+
+  if (event === "ab") {
+    if (entry !== "control") {
+      throw new HttpError(409, "WRONG_ENTRY", 'Use the control port (4176) for event "ab"');
+    }
+    if (!ratio) {
+      throw new HttpError(400, "RATIO_REQUIRED", 'event "ab" requires {"ratio":{"a":..,"b":..}}');
+    }
+    if (variant || instance) {
+      throw new HttpError(400, "INVALID_TARGET", "event \"ab\" assigns all A/B screens; do not send variant/instance");
+    }
+    const targets = topology.instances;
+    const aCount = Math.max(0, Math.min(targets.length, Math.round(targets.length * ratio.a / 100)));
+    const assignments = targets.map((target, index) => ({
+      target,
+      group: index < aCount ? "a" : "b",
+      view: index < aCount ? "2d" : "3d",
+    }));
+    return {
+      event,
+      internalEvent: "start",
+      targets: assignments.map((assignment) => assignment.target),
+      assignments,
+      resetFirst: true,
+      targetLabel: {
+        rule: "ratio",
+        ratio,
+        aCount,
+        bCount: targets.length - aCount,
+      },
+    };
+  }
 
   if (event === "start") {
     if (instance) {
@@ -299,7 +355,7 @@ async function buildPlan({ entry, body, topology }) {
   }
 
   // driving 이후 공통 이벤트는 지금 시나리오에 참여 중인 화면(기본 화면이 아닌 화면)에만 보낸다.
-  // 시나리오 1에서는 primary 1대, A/B에서는 start로 주행 중인 8대가 대상이 된다.
+  // 시나리오 1에서는 primary 1대, A/B에서는 start로 주행 중인 9대가 대상이 된다.
   const probes = await Promise.all(
     all.map(async (target) => ({ target, probe: await probeInstance(target) })),
   );
@@ -343,8 +399,23 @@ async function handleTrigger({ entry, request, response, topology }) {
       targets = probes.filter(({ probe }) => probe.reachable).map(({ target }) => target);
     }
 
+    if (plan.resetFirst) {
+      // A/B 재배포는 이전 주행 상태에서도 가능해야 한다. 먼저 모든 대상을
+      // 2D 초기 상태로 되돌린 뒤, 같은 요청에서 새 view로 start한다.
+      await Promise.all(targets.map((target) => forwardToInstance(target, "reset")));
+    }
+    const assignmentByInstance = new Map(
+      (plan.assignments ?? []).map((assignment) => [assignment.target.id, assignment]),
+    );
     const results = await Promise.all(
-      targets.map((target) => forwardToInstance(target, plan.internalEvent)),
+      targets.map((target) => {
+        const assignment = assignmentByInstance.get(target.id);
+        return forwardToInstance(
+          target,
+          plan.internalEvent,
+          assignment ? { view: assignment.view } : undefined,
+        );
+      }),
     );
     const failed = results.filter((result) => !result.ok);
     const ok = failed.length === 0;
@@ -421,7 +492,7 @@ function sendTopology(response, topology) {
 }
 
 // 4176을 열면 현재 실행 중인 화면을 자동으로 격자 배치한다.
-// 1대면 전체, 8대면 4×2(A 4 + B 4). 16:9를 유지한 채 모니터 안에 맞춘다.
+// 1대면 전체, 9대면 3×3, 8대면 4×2. 16:9를 유지한 채 모니터 안에 맞춘다.
 // /health의 reachable=true인 화면만 쓰므로 RUN/AB 어느 쪽이든 같은 주소를 열면 된다.
 // 별도 wall 명령/서버는 두지 않는다.
 const WALL_HTML = `<!doctype html>
@@ -433,7 +504,7 @@ const WALL_HTML = `<!doctype html>
 <style>
   html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
   .wall {
-    display: grid; width: 100vw; height: 100vh; gap: 2px; background: #000;
+    display: grid; width: 100vw; height: 100vh; gap: 0; background: #000;
     overflow: hidden; align-content: center; justify-content: center;
   }
   .cell { position: relative; overflow: hidden; background: #000; }
@@ -449,6 +520,7 @@ const WALL_HTML = `<!doctype html>
 <script>
   const wall = document.getElementById('wall');
   let signature = '';
+  let generation = 0;
   async function refresh() {
     try {
       const response = await fetch('/health', { cache: 'no-store' });
@@ -459,15 +531,18 @@ const WALL_HTML = `<!doctype html>
       if (!items.length) {
         if (signature !== '') {
           signature = '';
+          generation += 1;
+          wall.style.visibility = 'visible';
           wall.innerHTML = '<div class="status">화면을 기다리는 중...</div>';
         }
         return;
       }
       if (next === signature) return;
       signature = next;
-      // 8대는 4×2 (A 4 + B 4), 1대는 전체 화면. 16:9를 유지한 채 모니터 안에 맞춘다.
+      const current = ++generation;
+      // 9대는 3×3, 8대는 4×2, 1대는 전체 화면. 16:9를 유지한 채 모니터 안에 맞춘다.
       const count = items.length;
-      const columns = count === 1 ? 1 : count <= 8 ? 4 : 5;
+      const columns = count === 1 ? 1 : count === 9 ? 3 : count <= 8 ? 4 : 5;
       const rows = Math.ceil(count / columns);
       const cellWidth = Math.floor(Math.min(
         window.innerWidth / columns,
@@ -476,9 +551,24 @@ const WALL_HTML = `<!doctype html>
       const cellHeight = Math.floor(cellWidth * 9 / 16);
       wall.style.gridTemplateColumns = 'repeat(' + columns + ', ' + cellWidth + 'px)';
       wall.style.gridAutoRows = cellHeight + 'px';
+      wall.style.visibility = 'hidden';
       wall.innerHTML = items.map((item) =>
-        '<div class="cell"><iframe src="http://' + location.hostname + ':' + item.port + '" title="' + item.id + '" loading="eager"></iframe></div>'
+        '<div class="cell"><iframe src="http://' + location.hostname + ':' + item.port + (items.length === 1 ? '' : '/?wall=1') + '" title="' + item.id + '" loading="eager"></iframe></div>'
       ).join('');
+      // 앱이 한꺼번에 뜨도록 모든 iframe의 load를 기다린 뒤 wall을 보여 준다.
+      const frames = Array.from(wall.querySelectorAll('iframe'));
+      let loaded = 0;
+      let revealed = false;
+      const reveal = () => {
+        if (revealed || current !== generation) return;
+        revealed = true;
+        wall.style.visibility = 'visible';
+      };
+      frames.forEach((frame) => frame.addEventListener('load', () => {
+        loaded += 1;
+        if (loaded >= frames.length) window.setTimeout(reveal, 120);
+      }, { once: true }));
+      window.setTimeout(reveal, 5000);
     } catch (error) {
       // dispatcher가 아직 준비되지 않았으면 다음 주기에 다시 시도한다.
     }

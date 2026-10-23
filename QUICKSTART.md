@@ -5,7 +5,7 @@ Trigger로 확인하는 독립 Mock이다. Operation Web은 수정하지 않으�
 `a`/`b`를 `trigger-dispatcher`가 받아 화면 인스턴스로 나눠 보낸다.
 
 - 기능제어·Kill Switch: 화면 1대(`p1`, 3D, `4200`)
-- A/B Test: 화면 8대(`4201`~`4208`). 모두 2D로 시작하고, 활성화 시 A는 2D 주행,
+- A/B Test: 화면 9대(`4201`~`4209`). 모두 2D로 시작하고, 활성화 시 A는 2D 주행,
   B는 3D로 전환 후 주행
 
 ## 준비
@@ -35,9 +35,9 @@ VITE_GOOGLE_MAP_ID_3D=
 - **시나리오 1 종료 후**: `.\TRIGGER.cmd reset`으로 초기화한다. `p1`이 `report`·
   `driving`·알림 상태이면 다음 `start`/`b`가 `409`로 거부된다.
 - **A/B Test**: `RUN.cmd`를 종료하고 `RUN-AB.cmd`를 실행한다. dispatcher와
-  A/B 8대가 뜬다. 브라우저에서 `http://127.0.0.1:4176`을 열면 4×2로 한 화면에 보인다.
-  Web에서 정책을 활성화하면 `a`는 A 4대(2D 주행), `b`는 B 4대(3D 전환 후 주행)에
-  전달된다. 활성화 전에는 8대 모두 2D 초기 화면이다.
+  A/B 9대가 뜬다. 브라우저에서 `http://127.0.0.1:4176`을 열면 3×3로 한 화면에 보인다.
+  Web에서 정책을 활성화하면 `a`는 A 5대(2D 주행), `b`는 B 4대(3D 전환 후 주행)에
+  전달된다. 활성화 전에는 9대 모두 2D 초기 화면이다.
 
 ## 가장 빠른 실행
 
@@ -45,12 +45,12 @@ VITE_GOOGLE_MAP_ID_3D=
 2. 시나리오 1은 `RUN.cmd`, A/B는 `RUN-AB.cmd`를 실행한다.
 3. 브라우저에서 `http://127.0.0.1:4176`을 연다.
    - 시나리오 1: `p1` 1대 전체 화면
-   - A/B: 8대 4×2
+   - A/B: 9대 3×3
 4. 세 번째 터미널에서 Trigger를 보낸다.
 
 ```powershell
 .\TRIGGER.cmd start        # 시나리오 1: 기능제어 화면(p1) 주행 시작
-.\TRIGGER.cmd start-ab     # 시나리오 2: A/B 8대 동시 주행 시작
+.\TRIGGER.cmd start-ab     # 시나리오 2: A/B 9대 동시 주행 시작
 .\TRIGGER.cmd offer        # 기능제어 화면(p1)에 체험권 제안
 .\TRIGGER.cmd reset        # 전체 초기 화면
 ```
@@ -65,8 +65,8 @@ VITE_GOOGLE_MAP_ID_3D=
 | B entry | `4175` | Web의 `b` 요청을 B 그룹으로 fan-out, `offer`/`notification`은 `p1`로 |
 | control | `4176` | CLI용. `start`, `reset`, 개별 인스턴스 지정 |
 | 기능제어 `p1` | `4200` | 3D. 시나리오 1 전용 |
-| A/B `s01`~`s04` | `4201`~`4204` | A, 초기 2D → 주행 2D |
-| A/B `s05`~`s08` | `4205`~`4208` | B, 초기 2D → 활성화 시 3D 주행 |
+| A/B A 5대 | `4201`~`4205` | A, 초기 2D → 주행 2D |
+| A/B B 4대 | `4206`~`4209` | B, 초기 2D → 활성화 시 3D 주행 |
 
 화면 배치는 `config/topology.json` 하나로 정한다.
 
@@ -74,18 +74,18 @@ VITE_GOOGLE_MAP_ID_3D=
 {
   "primary": { "id": "p1", "port": 4200, "variant": "b", "view": "3d" },
   "basePort": 4201,
-  "slots": ["a", "a", "a", "a", "a", "b", "b", "b", "b", "b"]
+  "slots": ["a", "b", "a", "b", "a", "b", "a", "b", "a"]
 }
 ```
 
 - A/B 화면은 모두 2D로 시작한다. `start`를 받으면 `a`는 2D 주행, `b`는 3D 전환 후
   주행한다. `reset`은 다시 2D로 돌린다.
-- 4:4면 `4201`~`4204` A, `4205`~`4208` B다.
-- 6:4로 바꾸려면 `slots`만 수정하고 다시 실행한다. Web 요청은 그대로다.
+- 5:4면 A는 `4201`~`4205`, B는 `4206`~`4209`다. A가 7,8,9,4,5 위치를 먼저 채우고 B가 6,1,2,3을 채운다.
+- 다른 비율로 바꾸려면 `slots`만 수정하고 다시 실행한다. Web 요청은 그대로다.
 - 비율의 기준은 `slots`다. Web은 비율을 보내지 않으므로 Unleash 정책 비율과 맞추려면
   `slots`를 같이 수정한다.
-- 8대를 띄우려면 `dist/`가 필요하다. 없으면 `npm.cmd run build`를 먼저 실행한다.
-- `4173`(Vite preview)과 `4180`(Dashboard)은 피해서 `4200`~`4208`을 쓴다.
+- 9대를 띄우려면 `dist/`가 필요하다. 없으면 `npm.cmd run build`를 먼저 실행한다.
+- `4173`(Vite preview)과 `4180`(Dashboard)은 피해서 `4200`~`4209`을 쓴다.
 
 ## 전체 시나리오
 
@@ -106,7 +106,7 @@ reset
 
 A/B 비교는 초기 화면, Kill 정차 뒤 Safe Default 안내, 목적지 화면에서 시작할 수
 있다. Operation Web은 지금처럼 A entry(`4174`)에 `a`, B entry(`4175`)에 `b`를 보낸다.
-dispatcher가 A 4대, B 4대에 나눠 보낸다. 활성화 전에는 8대 모두 2D이고, `b`를 받은
+dispatcher가 A 5대, B 4대에 나눠 보낸다. 활성화 전에는 9대 모두 2D이고, `b`를 받은
 B 4대만 3D로 전환된다. Web 연동 주소와 예제 코드는 `README.md`의
 `Web 연동 — A/B 시작`을 참고한다.
 
@@ -124,7 +124,7 @@ npm.cmd run build
 npm.cmd run dev
 ```
 
-`dev`는 한 인스턴스를 직접 띄울 때만 쓴다. 8대 실행은 production build와
+`dev`는 한 인스턴스를 직접 띄울 때만 쓴다. 9대 실행은 production build와
 `RUN-AB.cmd`를 사용한다.
 
 ```powershell

@@ -16,5 +16,5 @@
     "view": "3d"
   },
   "basePort": 4201,
-  "slots": ["a", "a", "a", "a", "b", "b", "b", "b"]
+  "slots": ["a", "a", "a", "a", "a", "b", "b", "b", "b"]
 }

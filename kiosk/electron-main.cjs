@@ -3,7 +3,7 @@ const { writeFile } = require("node:fs/promises");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 
-// 화면 인스턴스(s01..s08)는 config/topology.json의 포트를 쓴다.
+// 화면 인스턴스(s01..s09)는 config/topology.json의 포트를 쓴다.
 // IVI_INSTANCE가 없으면 기존 IVI_VARIANT / IVI_MOCK_PORT 방식으로 돌아간다.
 const instanceId = (process.env.IVI_INSTANCE || "").trim().toLowerCase();
 let instance = null;

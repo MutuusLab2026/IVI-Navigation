@@ -378,6 +378,10 @@ export default function Drive3DLayer({
   stopRequested = false,
   view = "3d",
 }: Drive3DLayerProps) {
+  // Wall mode: each iframe is only 640×360 (or a 4K wall cell), so render at
+  // the displayed cell resolution instead of the full 1920×1080 design stage.
+  const wallMode = typeof window !== "undefined"
+    && new URLSearchParams(window.location.search).get("wall") === "1";
   // Read inside the frame loop so pausing/resuming never restarts the drive.
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
@@ -547,8 +551,14 @@ export default function Drive3DLayer({
           return;
         }
         renderer = ownRenderer;
-        renderer.setPixelRatio(Math.min(2, Math.max(1, window.devicePixelRatio)) * virtualRoad.renderScale);
-        renderer.setSize(stage.width, stage.height, false);
+        const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+        const wallScale = wallMode
+          ? Math.min(1, Math.max(320, window.innerWidth) / stage.width)
+          : 1;
+        const renderWidth = Math.max(1, Math.round(stage.width * wallScale));
+        const renderHeight = Math.max(1, Math.round(stage.height * wallScale));
+        renderer.setPixelRatio(wallMode ? Math.min(1.5, dpr) : dpr * virtualRoad.renderScale);
+        renderer.setSize(renderWidth, renderHeight, false);
         renderer.domElement.className = "drive-3d-canvas";
         mapEl.append(renderer.domElement);
         if (is2d) {
@@ -739,7 +749,14 @@ export default function Drive3DLayer({
       let firstVirtualFrame = true;
 
       // Simulation and camera run on their own frame loop.
+      // The wall does not need 60/120fps for nine live previews; cap it at 30fps.
+      let lastRenderedAt = 0;
       const tick = (now: number) => {
+        if (wallMode && now - lastRenderedAt < 33) {
+          frame = window.requestAnimationFrame(tick);
+          return;
+        }
+        lastRenderedAt = now;
         if (runStartedAt === null && !pausedRef.current) {
           runStartedAt = now;
           arrivalTime = arrivalFromNow();

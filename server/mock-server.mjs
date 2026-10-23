@@ -13,7 +13,7 @@ const scenarioTiming = JSON.parse(
 );
 const isDev = process.argv.includes("--dev");
 
-// 새 구조: IVI_INSTANCE(s01..s08)가 config/topology.json에서 variant/port/view를 정한다.
+// 새 구조: IVI_INSTANCE(s01..s09)가 config/topology.json에서 variant/port/view를 정한다.
 // IVI_INSTANCE가 없으면 IVI_VARIANT/IVI_MOCK_PORT로 한 대를 직접 띄울 수 있다(디버그용).
 let runtimeTopology = null;
 const requestedInstance = (process.env.IVI_INSTANCE ?? "").trim().toLowerCase();
@@ -327,6 +327,14 @@ const server = createServer(async (request, response) => {
     try {
       const payload = await readJson(request);
       const eventName = typeof payload.event === "string" ? payload.event.trim().toLowerCase() : "";
+      const requestedView = payload.view === "2d" || payload.view === "3d" ? payload.view : "";
+      if (payload.view !== undefined && !requestedView) {
+        sendJson(response, 400, {
+          error: 'view must be "2d" or "3d"',
+          instance: instanceId,
+        });
+        return;
+      }
       const rule = triggerRules.get(eventName);
       if (!rule) {
         sendJson(response, 400, {
@@ -374,7 +382,8 @@ const server = createServer(async (request, response) => {
               ? "driving"
               : eventName;
       // A/B 화면: start/driving에서 슬롯 variant의 view로 전환하고, reset에서 초기 2d로 돌린다.
-      if (eventName === "start" || eventName === "driving") setView(activatedView);
+      // dispatcher의 동적 A/B 배정은 start와 함께 view를 보내 슬롯 variant 대신 그 view를 쓴다.
+      if (eventName === "start" || eventName === "driving") setView(requestedView || activatedView);
       if (eventName === "reset") setView(initialView);
       broadcast(rule.to, `operator-${eventName}`);
       if (eventName === "driving" || eventName === "start") {
