@@ -1,8 +1,12 @@
-# IVI Direct Trigger 빠른 실행 — A/B 두 서버
+# IVI Direct Trigger 빠른 실행 — Dispatcher + 10 화면
 
 이 전달본은 Vehicle Runtime, OpenFeature, Unleash 없이 IVI UI와 시나리오를 직접
-Trigger로 확인하는 독립 Mock이다. A/B는 한 화면을 분할하지 않고, Variant A와
-Variant B를 각각 별도 서버 프로세스로 실행한다.
+Trigger로 확인하는 독립 Mock이다. Operation Web은 수정하지 않으며, Web이 보내는
+`a`/`b`를 `trigger-dispatcher`가 받아 화면 인스턴스로 나눠 보낸다.
+
+- 기능제어·Kill Switch: 화면 1대(`p1`, 3D, `4200`)
+- A/B Test: 화면 8대(`4201`~`4208`). 모두 2D로 시작하고, 활성화 시 A는 2D 주행,
+  B는 3D로 전환 후 주행
 
 ## 준비
 
@@ -11,11 +15,8 @@ Variant B를 각각 별도 서버 프로세스로 실행한다.
 - Google 지도 화면이나 3D 실패 시 폴백을 사용할 때만 Google Maps JavaScript API
   Key와 Map ID가 필요하다. 정상 3D 가상 도로는 Google 지도/키/인터넷 없이 동작한다.
 
-일반 공유본은 실제 API Key를 제외한다. 다만 요청에 따라 만든
-`ivi-app-mock-trigger-3d-ab-2026-10-15.zip`에는 현재 Demo용 `.env.local`이 포함되어
-있다. 이 전달본은 `API-KEY-NOTICE.md`의 제한을 따라야 한다. `.env.local`이 없는
-별도 복사본은 최초 실행 시 빈 파일을 자동 생성하며, 지도가 필요하면 다음 값을
-입력한다.
+일반 공유본은 실제 API Key를 제외한다. `.env.local`이 없는 별도 복사본은 최초 실행 시
+빈 파일을 자동 생성하며, 지도가 필요하면 다음 값을 입력한다.
 
 ```dotenv
 VITE_GOOGLE_MAPS_API_KEY=
@@ -23,52 +24,68 @@ VITE_GOOGLE_MAP_ID=
 VITE_GOOGLE_MAP_ID_3D=
 ```
 
+`dist/`가 포함된 전달본은 npm 설치 없이 바로 실행할 수 있다. 소스나 `config/`,
+`.env.local`을 바꾼 경우에는 `npm.cmd run build`를 다시 실행한다.
+
 ## 시연 순서
 
-- **기능제어·Kill Switch(시나리오 1)**: `RUN-B-PC.cmd`만 실행한다. B(4175, 3D)가
-  기존 주행 화면이며 A는 필요 없다.
-- **시나리오 1 종료 후**: `.\TRIGGER.cmd reset b`로 B를 초기화한다. `report`는
-  자동 전송되지 않으므로 보통 `destination-overview`에서 끝나지만, 초기 화면부터
-  다시 시작하려면 초기화한다. B가 `report`·`driving`·알림 상태이면 A/B의 `b`가
-  `409`로 거부된다.
-- **A/B Test 직전**: `RUN-A-PC.cmd`를 실행해 A(4174, 2D)를 추가하고 두 화면을
-  배치한다. Web에서 정책을 활성화하면 `a`→A, `b`→B로 전송된다.
+- **기능제어·Kill Switch(시나리오 1)**: `RUN.cmd`를 실행한다. dispatcher와
+  기능제어 화면(`p1`, 3D, `http://127.0.0.1:4200`)만 뜬다. 브라우저에서
+  `http://127.0.0.1:4176`을 열면 `p1` 1대가 전체 화면으로 보인다.
+- **시나리오 1 종료 후**: `.\TRIGGER.cmd reset`으로 초기화한다. `p1`이 `report`·
+  `driving`·알림 상태이면 다음 `start`/`b`가 `409`로 거부된다.
+- **A/B Test**: `RUN.cmd`를 종료하고 `RUN-AB.cmd`를 실행한다. dispatcher와
+  A/B 8대가 뜬다. 브라우저에서 `http://127.0.0.1:4176`을 열면 4×2로 한 화면에 보인다.
+  Web에서 정책을 활성화하면 `a`는 A 4대(2D 주행), `b`는 B 4대(3D 전환 후 주행)에
+  전달된다. 활성화 전에는 8대 모두 2D 초기 화면이다.
 
-아래 `가장 빠른 실행`은 A/B Test에서 두 서버를 함께 띄울 때의 순서다.
-
-## 가장 빠른 실행 — A/B 두 서버
+## 가장 빠른 실행
 
 1. ZIP을 원하는 폴더에 압축 해제한다.
-2. 터미널 1에서 `RUN-A-PC.cmd`를 실행한다. Variant A(2D), 기본 포트 `4174`.
-3. 터미널 2에서 `RUN-B-PC.cmd`를 실행한다. Variant B(3D), 기본 포트 `4175`.
-4. 브라우저에서 두 화면을 연다.
-   - A: `http://127.0.0.1:4174`
-   - B: `http://127.0.0.1:4175`
-5. 세 번째 터미널에서 Trigger를 보낸다.
+2. 시나리오 1은 `RUN.cmd`, A/B는 `RUN-AB.cmd`를 실행한다.
+3. 브라우저에서 `http://127.0.0.1:4176`을 연다.
+   - 시나리오 1: `p1` 1대 전체 화면
+   - A/B: 8대 4×2
+4. 세 번째 터미널에서 Trigger를 보낸다.
 
 ```powershell
-.\TRIGGER.cmd reset      # 두 서버를 초기 화면으로
-.\TRIGGER.cmd offer      # 두 서버에 체험권 제안
-.\TRIGGER.cmd driving    # 두 서버에 주행 시작
-.\TRIGGER.cmd ab         # a→A, b→B 동시에 A/B 주행 시작
+.\TRIGGER.cmd start        # 시나리오 1: 기능제어 화면(p1) 주행 시작
+.\TRIGGER.cmd start-ab     # 시나리오 2: A/B 8대 동시 주행 시작
+.\TRIGGER.cmd offer        # 기능제어 화면(p1)에 체험권 제안
+.\TRIGGER.cmd reset        # 전체 초기 화면
 ```
 
-이 전달본은 production build(`dist/`)를 포함하므로 npm 설치나 인터넷 연결 없이
-바로 서버를 시작한다. 앱 종료는 각 서버 터미널에서 `Ctrl+C`를 누른다.
+앱 종료는 launcher 터미널에서 `Ctrl+C`를 누른다.
 
 ## 포트와 화면
 
-| Variant | 화면 | 기본 포트 | 받는 A/B 이벤트 | 실행 파일 |
-| --- | --- | --- | --- | --- |
-| A | 2D 내비게이션 전체 화면 | `4174` | `a` | `RUN-A-PC.cmd` |
-| B | 3D 주행 전체 화면 | `4175` | `b` | `RUN-B-PC.cmd` |
+| 구분 | 포트 | 역할 |
+| --- | --- | --- |
+| A entry | `4174` | Web의 `a` 요청을 A 그룹으로 fan-out |
+| B entry | `4175` | Web의 `b` 요청을 B 그룹으로 fan-out, `offer`/`notification`은 `p1`로 |
+| control | `4176` | CLI용. `start`, `reset`, 개별 인스턴스 지정 |
+| 기능제어 `p1` | `4200` | 3D. 시나리오 1 전용 |
+| A/B `s01`~`s04` | `4201`~`4204` | A, 초기 2D → 주행 2D |
+| A/B `s05`~`s08` | `4205`~`4208` | B, 초기 2D → 활성화 시 3D 주행 |
 
-`RUN-PC.cmd A` / `RUN-PC.cmd B`로도 실행할 수 있다. 두 서버는 같은 `dist/`를
-사용하므로 소스나 `config/`, `.env.local`을 바꾸면 `npm.cmd run build`를 다시
-실행해야 한다.
+화면 배치는 `config/topology.json` 하나로 정한다.
 
-`RUN-PC.cmd`는 production build가 없는 개발 소스에서는 최초 한 번 `npm ci`를
-수행한 뒤 개발 서버를 실행한다.
+```json
+{
+  "primary": { "id": "p1", "port": 4200, "variant": "b", "view": "3d" },
+  "basePort": 4201,
+  "slots": ["a", "a", "a", "a", "a", "b", "b", "b", "b", "b"]
+}
+```
+
+- A/B 화면은 모두 2D로 시작한다. `start`를 받으면 `a`는 2D 주행, `b`는 3D 전환 후
+  주행한다. `reset`은 다시 2D로 돌린다.
+- 4:4면 `4201`~`4204` A, `4205`~`4208` B다.
+- 6:4로 바꾸려면 `slots`만 수정하고 다시 실행한다. Web 요청은 그대로다.
+- 비율의 기준은 `slots`다. Web은 비율을 보내지 않으므로 Unleash 정책 비율과 맞추려면
+  `slots`를 같이 수정한다.
+- 8대를 띄우려면 `dist/`가 필요하다. 없으면 `npm.cmd run build`를 먼저 실행한다.
+- `4173`(Vite preview)과 `4180`(Dashboard)은 피해서 `4200`~`4208`을 쓴다.
 
 ## 전체 시나리오
 
@@ -88,13 +105,14 @@ reset
 ```
 
 A/B 비교는 초기 화면, Kill 정차 뒤 Safe Default 안내, 목적지 화면에서 시작할 수
-있다. Operation Web은 A 서버에 `a`, B 서버에 `b`를 각각 보낸다. Web 연동 주소와
-예제 코드는 `README.md`의 `Web 연동 — A/B 시작`을 참고한다. 서버는 같은 네트워크의
-다른 PC에서 접속할 수 있게 열리며, 처음 실행 때 Windows 방화벽이 묻으면 허용한다.
+있다. Operation Web은 지금처럼 A entry(`4174`)에 `a`, B entry(`4175`)에 `b`를 보낸다.
+dispatcher가 A 4대, B 4대에 나눠 보낸다. 활성화 전에는 8대 모두 2D이고, `b`를 받은
+B 4대만 3D로 전환된다. Web 연동 주소와 예제 코드는 `README.md`의
+`Web 연동 — A/B 시작`을 참고한다.
 
 공통 이벤트(`reset`, `offer`, `driving`, `notification`, `destination`, `kill`,
-`report` 등)는 두 화면의 상태를 맞추기 위해 양쪽 서버에 보낸다. 로컬
-`TRIGGER.cmd`는 공통 이벤트를 기본으로 두 서버에 동시에 보낸다.
+`report` 등)는 dispatcher가 현재 시나리오에 참여 중인 화면으로 보낸다. `reset`은
+실행 중인 화면을 모두 초기화한다.
 
 지원 명령과 상태 제약은 `TEST-COMMANDS.md`를 참고한다.
 
@@ -106,11 +124,13 @@ npm.cmd run build
 npm.cmd run dev
 ```
 
-개발 모드에서도 두 프로세스를 서로 다른 포트로 실행한다.
+`dev`는 한 인스턴스를 직접 띄울 때만 쓴다. 8대 실행은 production build와
+`RUN-AB.cmd`를 사용한다.
 
 ```powershell
-$env:IVI_VARIANT="a"; $env:IVI_MOCK_PORT="4174"; npm.cmd run dev
-$env:IVI_VARIANT="b"; $env:IVI_MOCK_PORT="4175"; npm.cmd run dev
+$env:IVI_INSTANCE="p1"; npm.cmd run dev
+$env:IVI_INSTANCE="s01"; npm.cmd run dev
+$env:IVI_INSTANCE="s06"; npm.cmd run dev
 ```
 
 이 앱은 정책을 평가하거나 차량 기능을 제어하지 않는다. 현재 활성 RC카 Runtime/HW

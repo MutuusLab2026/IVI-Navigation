@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import App from "./App";
 
 type RuntimeConfig = {
+  instance: string;
   variant: "a" | "b";
   view: "2d" | "3d";
   port: number;
-  event: "a" | "b";
+  acceptedEvent: "start";
 };
 
 type RuntimeState =
@@ -17,16 +18,19 @@ function isRuntimeConfig(value: unknown): value is RuntimeConfig {
   if (!value || typeof value !== "object") return false;
   const config = value as Partial<RuntimeConfig>;
   return (
+    typeof config.instance === "string" &&
+    config.instance.length > 0 &&
     (config.variant === "a" || config.variant === "b") &&
-    config.event === config.variant &&
-    config.view === (config.variant === "a" ? "2d" : "3d") &&
+    (config.view === "2d" || config.view === "3d") &&
+    config.acceptedEvent === "start" &&
     typeof config.port === "number"
   );
 }
 
-// Each server owns one full-screen variant: port 4174 renders Variant A (2D)
-// and port 4175 renders Variant B (3D). The server exposes that choice so the
-// same production build can serve both.
+// Each screen server owns one instance (p1 or s01..s10) from config/topology.json.
+// The dispatcher receives Operation Web's a/b on 4174/4175 and fans it out;
+// this server only receives `start` and the scenario events for its own variant.
+// A/B screens start in 2d and switch to 3d on `start` (variant b) via the view SSE.
 export default function Root() {
   const [runtime, setRuntime] = useState<RuntimeState>({ status: "loading" });
 

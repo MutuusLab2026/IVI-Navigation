@@ -1,0 +1,627 @@
+#!/usr/bin/env node
+
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { instancesByVariant, loadTopology, VARIANTS } from "./topology.mjs";
+
+// Operation Web은 지금처럼 4174(A entry)와 4175(B entry)로만 보낸다.
+// 이 서버가 그 요청을 받아 topology의 화면 인스턴스로 나눠 보낸다.
+//  - 4174: {"event":"a"} -> a 슬롯 전체, 그 밖의 a/b는 409
+//  - 4175: {"event":"b"} -> b 슬롯 전체, 그 밖의 a/b는 409
+//  - 4176: CLI용 제어 포트. start/variant/instance 지정을 받는다.
+// 화면 서버는 a/b를 받지 않고 start와 시나리오 이벤트만 받는다.
+
+const COMMON_EVENTS = Object.freeze([
+  "reset",
+  "offer",
+  "offer-manual",
+  "driving",
+  "distance-alert",
+  "icjc",
+  "notification",
+  "destination",
+  "kill",
+  "report",
+]);
+const COMMON_EVENT_SET = new Set(COMMON_EVENTS);
+const ALLOWED_EVENTS = new Set(["start", "a", "b", ...COMMON_EVENTS]);
+const ALLOWED_FIELDS = new Set(["event", "variant", "instance"]);
+const MAX_BODY_BYTES = 16_384;
+const CORS_ORIGIN = process.env.IVI_DISPATCH_CORS_ORIGIN ?? "*";
+
+const positiveInteger = (value, fallback) => {
+  const parsed = Number.parseInt(value ?? "", 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+};
+const FORWARD_TIMEOUT_MS = positiveInteger(process.env.IVI_DISPATCH_TIMEOUT_MS, 3_000);
+const PROBE_TIMEOUT_MS = positiveInteger(process.env.IVI_DISPATCH_PROBE_TIMEOUT_MS, 1_000);
+
+class HttpError extends Error {
+  constructor(status, code, message, extra = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.extra = extra;
+  }
+}
+
+function sendJson(response, statusCode, payload) {
+  if (response.writableEnded) return;
+  const body = JSON.stringify(payload);
+  response.writeHead(statusCode, {
+    "Access-Control-Allow-Origin": CORS_ORIGIN,
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Private-Network": "true",
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+  });
+  response.end(body);
+}
+
+function sendCorsPreflight(response) {
+  response.writeHead(204, {
+    "Access-Control-Allow-Origin": CORS_ORIGIN,
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Private-Network": "true",
+    "Access-Control-Max-Age": "600",
+  });
+  response.end();
+}
+
+async function readJsonBody(request) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of request) {
+    total += chunk.length;
+    if (total > MAX_BODY_BYTES) {
+      const error = new Error(`Request body exceeds ${MAX_BODY_BYTES} bytes`);
+      error.code = "BODY_TOO_LARGE";
+      throw error;
+    }
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (!text.trim()) {
+    const error = new Error("Request body is required");
+    error.code = "INVALID_JSON";
+    throw error;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    const error = new Error("Request body must be valid JSON");
+    error.code = "INVALID_JSON";
+    throw error;
+  }
+}
+
+async function probeInstance(instance) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${instance.url}/health`, {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) return { reachable: true, state: null, health: null };
+    const payload = await response.json().catch(() => ({}));
+    return {
+      reachable: true,
+      state: typeof payload.state === "string" ? payload.state : null,
+      health: payload,
+    };
+  } catch {
+    return { reachable: false, state: null, health: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function forwardToInstance(instance, event) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FORWARD_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${instance.url}/mock/trigger`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event }),
+      signal: controller.signal,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (response.ok) {
+      return { instance: instance.id, ok: true, status: response.status, state: payload.state };
+    }
+    return {
+      instance: instance.id,
+      ok: false,
+      status: response.status,
+      error: payload.error ?? payload.message ?? `HTTP ${response.status}`,
+    };
+  } catch (error) {
+    return {
+      instance: instance.id,
+      ok: false,
+      error: error?.name === "AbortError"
+        ? `timeout ${FORWARD_TIMEOUT_MS}ms`
+        : error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseTriggerBody({ entry, body }) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new HttpError(400, "INVALID_REQUEST", "Body must be a JSON object");
+  }
+  if (typeof body.event !== "string" || !body.event.trim()) {
+    throw new HttpError(400, "INVALID_REQUEST", 'Body must contain a non-empty "event"');
+  }
+  const unknownField = Object.keys(body).find((key) => !ALLOWED_FIELDS.has(key));
+  if (unknownField) {
+    throw new HttpError(400, "INVALID_REQUEST", `Unknown field: ${unknownField}`);
+  }
+  // 외부 entry(4174/4175)는 Operation Web이 쓰는 {"event":"..."} 계약을 그대로 유지한다.
+  if (entry !== "control" && Object.keys(body).some((key) => key !== "event")) {
+    throw new HttpError(400, "INVALID_REQUEST", 'This entry accepts only {"event":"<event>"}');
+  }
+  if (body.variant !== undefined && typeof body.variant !== "string") {
+    throw new HttpError(400, "INVALID_REQUEST", '"variant" must be a string');
+  }
+  if (body.instance !== undefined && typeof body.instance !== "string") {
+    throw new HttpError(400, "INVALID_REQUEST", '"instance" must be a string');
+  }
+  const variant = body.variant?.trim().toLowerCase() ?? "";
+  const instance = body.instance?.trim().toLowerCase() ?? "";
+  if (variant && instance) {
+    throw new HttpError(400, "INVALID_TARGET", "Use either variant or instance, not both");
+  }
+  return { event: body.event.trim().toLowerCase(), variant, instance };
+}
+
+async function buildPlan({ entry, body, topology }) {
+  const { event, variant, instance } = parseTriggerBody({ entry, body });
+  if (!ALLOWED_EVENTS.has(event)) {
+    throw new HttpError(400, "UNSUPPORTED_EVENT", `Unsupported event: ${event}`, {
+      supportedEvents: [...ALLOWED_EVENTS],
+    });
+  }
+
+  const all = topology.all;
+  const variantTargets = (value) => {
+    if (!VARIANTS.includes(value)) {
+      throw new HttpError(400, "UNKNOWN_VARIANT", `Unknown variant: ${value}`, {
+        variants: [...VARIANTS],
+      });
+    }
+    const targets = instancesByVariant(topology, value);
+    if (!targets.length) {
+      throw new HttpError(409, "NO_INSTANCE_FOR_VARIANT", `No screen is assigned to variant ${value}`);
+    }
+    return targets;
+  };
+  const instanceTarget = (value) => {
+    const target = all.find((item) => item.id === value);
+    if (!target) {
+      throw new HttpError(400, "UNKNOWN_INSTANCE", `Unknown instance: ${value}`, {
+        instances: all.map((item) => item.id),
+      });
+    }
+    return target;
+  };
+
+  if (event === "start") {
+    if (instance) {
+      return {
+        event,
+        internalEvent: "start",
+        targets: [instanceTarget(instance)],
+        targetLabel: { instance },
+      };
+    }
+    if (variant) {
+      return {
+        event,
+        internalEvent: "start",
+        targets: variantTargets(variant),
+        targetLabel: { variant },
+      };
+    }
+    throw new HttpError(400, "TARGET_REQUIRED", "start requires variant or instance");
+  }
+
+  if (event === "a" || event === "b") {
+    if (entry !== "control" && entry !== event) {
+      throw new HttpError(
+        409,
+        "WRONG_ENTRY",
+        `This is the ${entry.toUpperCase()} entry; send "${entry}" or a scenario event.`,
+        { acceptedEvent: entry, receivedEvent: event },
+      );
+    }
+    if (instance) {
+      throw new HttpError(
+        400,
+        "INVALID_TARGET",
+        "a/b start the whole variant group; use start with instance for one screen",
+      );
+    }
+    if (variant && variant !== event) {
+      throw new HttpError(400, "INVALID_TARGET", `a/b cannot target variant ${variant}`);
+    }
+    return {
+      event,
+      internalEvent: "start",
+      targets: variantTargets(event),
+      targetLabel: { variant: event },
+    };
+  }
+
+  // 공통 시나리오 이벤트
+  if (instance) {
+    return {
+      event,
+      internalEvent: event,
+      targets: [instanceTarget(instance)],
+      targetLabel: { instance },
+      ...(event === "reset" ? { skipUnreachable: true } : {}),
+    };
+  }
+  if (variant) {
+    return {
+      event,
+      internalEvent: event,
+      targets: variantTargets(variant),
+      targetLabel: { variant },
+      ...(event === "reset" ? { skipUnreachable: true } : {}),
+    };
+  }
+  if (event === "reset") {
+    return {
+      event,
+      internalEvent: event,
+      targets: all,
+      targetLabel: { rule: "all" },
+      skipUnreachable: true,
+    };
+  }
+  if (event === "offer" || event === "offer-manual" || event === "notification") {
+    return {
+      event,
+      internalEvent: event,
+      targets: [topology.primary],
+      targetLabel: { rule: "primary", instance: topology.primary.id },
+    };
+  }
+
+  // driving 이후 공통 이벤트는 지금 시나리오에 참여 중인 화면(기본 화면이 아닌 화면)에만 보낸다.
+  // 시나리오 1에서는 primary 1대, A/B에서는 start로 주행 중인 8대가 대상이 된다.
+  const probes = await Promise.all(
+    all.map(async (target) => ({ target, probe: await probeInstance(target) })),
+  );
+  const targets = probes
+    .filter(({ probe }) => probe.reachable && probe.state && probe.state !== "default")
+    .map(({ target }) => target);
+  if (!targets.length) {
+    throw new HttpError(409, "NO_ACTIVE_INSTANCE", "No screen is in an active scenario state");
+  }
+  return {
+    event,
+    internalEvent: event,
+    targets,
+    targetLabel: { rule: "active" },
+  };
+}
+
+async function handleTrigger({ entry, request, response, topology }) {
+  let body;
+  try {
+    body = await readJsonBody(request);
+  } catch (error) {
+    sendJson(response, error.code === "BODY_TOO_LARGE" ? 413 : 400, {
+      ok: false,
+      error: error.code ?? "INVALID_JSON",
+      message: error.message,
+    });
+    return;
+  }
+
+  try {
+    const plan = await buildPlan({ entry, body, topology });
+    let skipped = [];
+    let targets = plan.targets;
+
+    if (plan.skipUnreachable) {
+      const probes = await Promise.all(
+        targets.map(async (target) => ({ target, probe: await probeInstance(target) })),
+      );
+      skipped = probes.filter(({ probe }) => !probe.reachable).map(({ target }) => target.id);
+      targets = probes.filter(({ probe }) => probe.reachable).map(({ target }) => target);
+    }
+
+    const results = await Promise.all(
+      targets.map((target) => forwardToInstance(target, plan.internalEvent)),
+    );
+    const failed = results.filter((result) => !result.ok);
+    const ok = failed.length === 0;
+    const payload = {
+      ok,
+      event: plan.event,
+      internalEvent: plan.internalEvent,
+      target: plan.targetLabel,
+      requested: plan.targets.map((target) => target.id),
+      delivered: results.filter((result) => result.ok).length,
+      failed: failed.length,
+      ...(skipped.length ? { skipped } : {}),
+      results,
+      ...(ok ? {} : { error: "DELIVERY_FAILED", message: `${failed.length} screen(s) failed` }),
+    };
+    console.log(
+      `[DISPATCH] entry=${entry} event=${plan.event} target=${JSON.stringify(plan.targetLabel)} delivered=${payload.delivered} failed=${payload.failed}${skipped.length ? ` skipped=${skipped.join(",")}` : ""}`,
+    );
+    sendJson(response, ok ? 200 : 502, payload);
+  } catch (error) {
+    if (error instanceof HttpError) {
+      console.error(`[DISPATCH][REJECT] entry=${entry} code=${error.code} message=${error.message}`);
+      sendJson(response, error.status, {
+        ok: false,
+        error: error.code,
+        message: error.message,
+        ...error.extra,
+      });
+      return;
+    }
+    console.error(`[DISPATCH][ERROR] entry=${entry} ${error?.stack ?? error}`);
+    sendJson(response, 500, {
+      ok: false,
+      error: "INTERNAL",
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+async function sendHealth(response, topology) {
+  const instances = await Promise.all(
+    topology.all.map(async (instance) => {
+      const probe = await probeInstance(instance);
+      return {
+        id: instance.id,
+        variant: instance.variant,
+        view: probe.health?.view ?? instance.initialView ?? instance.view,
+        port: instance.port,
+        reachable: probe.reachable,
+        state: probe.state,
+        rcLink: probe.health?.rcLink ?? null,
+      };
+    }),
+  );
+  sendJson(response, 200, {
+    ok: true,
+    dispatcher: "ok",
+    primary: topology.primary.id,
+    entries: topology.dispatcher,
+    instances,
+  });
+}
+
+function sendTopology(response, topology) {
+  sendJson(response, 200, {
+    basePort: topology.basePort,
+    slots: [...topology.slots],
+    primary: topology.primary,
+    dispatcher: topology.dispatcher,
+    screen: topology.screen,
+    instances: topology.instances,
+    all: topology.all,
+  });
+}
+
+// 4176을 열면 현재 실행 중인 화면을 자동으로 격자 배치한다.
+// 1대면 전체, 8대면 4×2(A 4 + B 4). 16:9를 유지한 채 모니터 안에 맞춘다.
+// /health의 reachable=true인 화면만 쓰므로 RUN/AB 어느 쪽이든 같은 주소를 열면 된다.
+// 별도 wall 명령/서버는 두지 않는다.
+const WALL_HTML = `<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IVI View</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  .wall {
+    display: grid; width: 100vw; height: 100vh; gap: 2px; background: #000;
+    overflow: hidden; align-content: center; justify-content: center;
+  }
+  .cell { position: relative; overflow: hidden; background: #000; }
+  .cell iframe { display: block; width: 100%; height: 100%; border: 0; }
+  .status {
+    display: grid; place-items: center; width: 100vw; height: 100vh;
+    color: #aaa; font: 16px/1.4 system-ui, sans-serif;
+  }
+</style>
+</head>
+<body>
+<main id="wall" class="wall"><div class="status">화면을 기다리는 중...</div></main>
+<script>
+  const wall = document.getElementById('wall');
+  let signature = '';
+  async function refresh() {
+    try {
+      const response = await fetch('/health', { cache: 'no-store' });
+      const data = await response.json();
+      const items = (data.instances || []).filter((item) => item.reachable);
+      const next = items.map((item) => item.id + ':' + item.port).join(',')
+        + '|' + window.innerWidth + 'x' + window.innerHeight;
+      if (!items.length) {
+        if (signature !== '') {
+          signature = '';
+          wall.innerHTML = '<div class="status">화면을 기다리는 중...</div>';
+        }
+        return;
+      }
+      if (next === signature) return;
+      signature = next;
+      // 8대는 4×2 (A 4 + B 4), 1대는 전체 화면. 16:9를 유지한 채 모니터 안에 맞춘다.
+      const count = items.length;
+      const columns = count === 1 ? 1 : count <= 8 ? 4 : 5;
+      const rows = Math.ceil(count / columns);
+      const cellWidth = Math.floor(Math.min(
+        window.innerWidth / columns,
+        (window.innerHeight / rows) * 16 / 9
+      ));
+      const cellHeight = Math.floor(cellWidth * 9 / 16);
+      wall.style.gridTemplateColumns = 'repeat(' + columns + ', ' + cellWidth + 'px)';
+      wall.style.gridAutoRows = cellHeight + 'px';
+      wall.innerHTML = items.map((item) =>
+        '<div class="cell"><iframe src="http://' + location.hostname + ':' + item.port + '" title="' + item.id + '" loading="eager"></iframe></div>'
+      ).join('');
+    } catch (error) {
+      // dispatcher가 아직 준비되지 않았으면 다음 주기에 다시 시도한다.
+    }
+  }
+  refresh();
+  window.setInterval(refresh, 3000);
+</script>
+</body>
+</html>`;
+
+function sendWall(response) {
+  response.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Length": Buffer.byteLength(WALL_HTML),
+  });
+  response.end(WALL_HTML);
+}
+
+async function handleRequest({ entry, request, response, topology }) {
+  const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
+  const knownPath = url.pathname === "/mock/trigger"
+    || url.pathname === "/health"
+    || url.pathname === "/topology"
+    || url.pathname === "/"
+    || url.pathname === "/wall";
+
+  if (knownPath && request.method === "OPTIONS") {
+    sendCorsPreflight(response);
+    return;
+  }
+  if (request.method === "POST" && url.pathname === "/mock/trigger") {
+    await handleTrigger({ entry, request, response, topology });
+    return;
+  }
+  if (request.method === "GET" && url.pathname === "/health") {
+    await sendHealth(response, topology);
+    return;
+  }
+  if (request.method === "GET" && url.pathname === "/topology") {
+    sendTopology(response, topology);
+    return;
+  }
+  if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/wall")) {
+    sendWall(response);
+    return;
+  }
+  sendJson(response, 404, {
+    ok: false,
+    error: "NOT_FOUND",
+    message: "Use POST /mock/trigger, GET /health, GET /topology or GET / (view)",
+  });
+}
+
+export function createDispatcher({ topology = loadTopology() } = {}) {
+  const entries = [
+    { entry: "a", port: topology.dispatcher.aEntryPort },
+    { entry: "b", port: topology.dispatcher.bEntryPort },
+    { entry: "control", port: topology.dispatcher.controlPort },
+  ];
+  const servers = entries.map(({ entry, port }) => {
+    const server = http.createServer((request, response) => {
+      void handleRequest({ entry, request, response, topology }).catch((error) => {
+        console.error(`[DISPATCH][ERROR] entry=${entry} ${error?.stack ?? error}`);
+        sendJson(response, 500, {
+          ok: false,
+          error: "INTERNAL",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+    });
+    server.on("clientError", (_error, socket) => {
+      socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+    });
+    return { entry, port, server };
+  });
+
+  async function listen() {
+    try {
+      await Promise.all(
+        servers.map(({ server, port }) => new Promise((resolve, reject) => {
+          const onError = (error) => {
+            server.off("listening", onListening);
+            reject(error);
+          };
+          const onListening = () => {
+            server.off("error", onError);
+            resolve();
+          };
+          server.once("error", onError);
+          server.once("listening", onListening);
+          server.listen(port, topology.dispatcher.host);
+        })),
+      );
+    } catch (error) {
+      await close();
+      throw error;
+    }
+    for (const { entry, port } of servers) {
+      console.log(`[DISPATCH] entry=${entry} listening=http://${topology.dispatcher.host}:${port}`);
+    }
+    console.log(
+      `[DISPATCH] topology primary=${topology.primary.id}@${topology.primary.port} slots=${topology.slots.join("")} abScreens=${topology.instances.length} allScreens=${topology.all.length}`,
+    );
+  }
+
+  async function close() {
+    await Promise.all(
+      servers.map(({ server }) => new Promise((resolve) => {
+        if (!server.listening) {
+          resolve();
+          return;
+        }
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      })),
+    );
+  }
+
+  return { topology, servers, listen, close };
+}
+
+const isMain = process.argv[1]
+  && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  let dispatcher;
+  try {
+    dispatcher = createDispatcher();
+    await dispatcher.listen();
+  } catch (error) {
+    console.error(`[DISPATCH][FATAL] ${error.message}`);
+    process.exit(1);
+  }
+
+  let stopping = false;
+  const shutdown = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`[DISPATCH] shutdown signal=${signal}`);
+    await dispatcher.close();
+    process.exit(0);
+  };
+  process.once("SIGINT", () => { void shutdown("SIGINT"); });
+  process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
+}

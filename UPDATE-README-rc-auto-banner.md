@@ -40,7 +40,8 @@ SSE 지원 HTTP 서버가 필요합니다(현재 Demo Jetson에는 배포 완료
 - Web 상품 정책(policy) → RC카 LED 종료 → 초기 홈에서 offer 자동 표시
 - Web Kill(kill) → RC카 LED 종료 → 주행 화면에서 notification 자동 표시
 - fault/reset은 IVI 배너를 보내지 않습니다.
-- 주행 시작은 기존 `TRIGGER.cmd driving`, IVI 초기화는 `TRIGGER.cmd reset`입니다.
+- 주행 시작은 `TRIGGER.cmd start`(시나리오 1)/`start-ab`(시나리오 2), 초기화는
+  `TRIGGER.cmd reset`입니다.
 - 연결이 끊기면 2초마다 자동 재연결합니다. 연결이 없던 동안의 이벤트는 재생하지 않습니다.
 - 여러 PC의 IVI가 연결되어 있으면 모두 이벤트를 받습니다.
 

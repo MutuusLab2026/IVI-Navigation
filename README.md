@@ -1,51 +1,79 @@
-# IVI App Mock — Direct Trigger (A/B 두 서버)
+# IVI App Mock — Direct Trigger (Dispatcher + 8 화면)
+
+## 2026-10-22 화면 시간
+
+- 모든 IVI 화면의 상단 시계는 고정 이미지의 시간이 아니라 실행 PC의 현재 시각을 표시한다.
+- A(2D)와 B(3D)는 같은 시계 컴포넌트를 사용하며 실행 중 매초 갱신한다.
 
 이 폴더는 IVI UI와 시나리오 화면을 **Runtime/SDK 없이 직접 Trigger로 검증**하는
-독립 버전이다. A/B 비교는 한 화면을 좌우로 나누지 않고, 같은 코드와 같은 `dist/`를
-Variant A용 서버와 Variant B용 서버로 각각 실행해 두 개의 전체 화면으로 표시한다.
+독립 버전이다. 같은 코드와 같은 `dist/`를 화면 인스턴스 여러 개로 실행하고,
+`server/trigger-dispatcher.mjs`가 Operation Web의 `a`/`b`를 각 variant 화면으로
+나눠 보낸다. 기본 배치는 기능제어 1대(3D) + A/B 8대(A 4대 2D, B 4대 초기 2D→3D)다.
 
 ## 경계
 
 - 포함: React IVI UI, Google Map/OSRM 경로 표현, Touch 동작, 화면 전환, 직접 Trigger
 - 제외: C++ Vehicle Runtime, OpenFeature, Unleash SDK, Policy Mock, 정책 평가
-- SDK 통합 버전: `../sdk-integration/`
+- SDK 통합 버전: `../_backup/2026-10-21-pre-final-consolidation/ivi/apps/sdk-integration/` (비활성)
 
 두 버전은 분리 시점의 동일한 UI 소스를 출발점으로 한다. 앞으로 UI 수정은 이
 Direct Trigger 버전에 먼저 적용하고 확인한 뒤, 승인된 UI 파일만 SDK 통합 버전에
 반영한다. `server/`와 Trigger 구현은 두 버전 사이에서 복사하지 않는다.
 
-## 실행 — A/B 두 서버
+## 실행 — Dispatcher + 화면 인스턴스
 
-A와 B는 같은 `dist/`를 사용하는 별도 Node 프로세스다. 터미널을 두 개 열고 각각
-실행한다.
+Operation Web은 수정하지 않는다. Web은 지금처럼 `a`를 `4174`, `b`를 `4175`로 보내고,
+dispatcher가 이를 화면 인스턴스로 나눠 보낸다.
 
-```powershell
-# 터미널 1 — Variant A
-.\RUN-A-PC.cmd
+| 구분 | 포트 | 역할 |
+| --- | --- | --- |
+| A entry | `4174` | Web의 `{"event":"a"}` → A 슬롯 전체 |
+| B entry | `4175` | Web의 `{"event":"b"}` → B 슬롯 전체, `offer`/`notification` → 기능제어 화면 |
+| control | `4176` | CLI용. `start`, `reset`, 개별 인스턴스 지정 |
+| 기능제어 | `4200` | `p1`, 3D. 시나리오 1 전용 |
+| A/B | `4201`~`4208` | `s01`~`s08`. 4:4면 A 4대(2D) + B 4대(초기 2D → 활성화 시 3D) |
 
-# 터미널 2 — Variant B
-.\RUN-B-PC.cmd
+- **시나리오 1(기능제어·Kill Switch)**: `RUN.cmd`
+  - dispatcher + 기능제어 1대(`p1`, 3D, `http://127.0.0.1:4200`)만 실행한다.
+- **A/B Test**: `RUN-AB.cmd`
+  - dispatcher + A/B 8대(`4201`~`4208`)를 실행한다.
+- **화면 보기**: 브라우저에서 `http://127.0.0.1:4176`을 연다.
+  - 실행 중인 화면만 자동으로 배치한다. 1대면 전체, A/B 8대면 4×2.
+  - 별도 wall 명령은 없다. `RUN.cmd`/`RUN-AB.cmd` 실행 후 4176을 열면 된다.
+- `RUN-PC.cmd single|ab`는 기존 호환용이다.
+- 기존 `RUN-SINGLE.cmd`, `RUN-A-PC.cmd`, `RUN-B-PC.cmd`는 `RUN.cmd`/`RUN-AB.cmd`로 대체됐다.
+
+화면 배치는 `config/topology.json` 하나로 정한다.
+
+```json
+{
+  "dispatcher": { "aEntryPort": 4174, "bEntryPort": 4175, "controlPort": 4176 },
+  "primary": { "id": "p1", "port": 4200, "variant": "b", "view": "3d" },
+  "basePort": 4201,
+  "slots": ["a", "a", "a", "a", "a", "b", "b", "b", "b", "b"]
+}
 ```
 
-`.\RUN-PC.cmd A`, `.\RUN-PC.cmd B`로 실행해도 같다. 인자 없이 `RUN-PC.cmd`를
-실행하면 사용법만 출력한다.
-
-| Variant | 화면 | 기본 포트 | 받는 이벤트 |
-| --- | --- | --- | --- |
-| A | 2D 내비게이션 전체 화면 | `4174` | `a` |
-| B | 3D 주행 전체 화면 | `4175` | `b` |
-
-- A 화면: `http://127.0.0.1:4174`
-- B 화면: `http://127.0.0.1:4175`
-- 기본 구성은 한 PC에서 포트만 다르게 두 프로세스를 띄우는 것이다. 필요하면 A와 B를
-  서로 다른 PC/Jetson에서 각각 실행해도 된다. 이때 Web은 각 장비의 IP와 포트로 보낸다.
-- 두 서버 모두 `IVI_MOCK_HOST=0.0.0.0`으로 열려 같은 네트워크의 Operation Web에서
-  접근할 수 있다. 처음 실행 때 Windows 방화벽이 Node.js 네트워크 허용을 물으면 허용한다.
-- 포트를 바꾸려면 각 터미널에서 `IVI_MOCK_PORT`를 지정한다. 두 프로세스는 반드시
-  서로 다른 포트를 사용해야 한다.
-- `dist/`가 있으면 production build로 실행된다. 소스, `config/`, `.env.local`을 바꾼
-  뒤에는 `npm.cmd run build`를 다시 실행한다.
-- `dist/`가 없으면 최초 한 번 `npm ci` 후 개발 서버로 실행된다.
+- `primary`는 기능제어 화면이다. `slots`와 분리되어 A/B 그룹에 포함되지 않는다.
+- `slots`의 순서가 `s01`~`s08`과 포트(`basePort + index`)를 정한다.
+- **A/B 화면은 모두 2D로 시작한다.** `start`를 받을 때 `a` 슬롯은 2D로 주행을 시작하고,
+  `b` 슬롯은 3D로 전환한 뒤 주행을 시작한다.
+- `reset`은 A/B 화면을 다시 2D 초기 화면으로 돌린다.
+- 4:4면 `4201`~`4204`가 A(2D), `4205`~`4208`이 B(2D→3D)다.
+- 6:4로 바꾸려면 `slots`를 6개 `a` + 4개 `b`로 수정한다. Web 요청은 그대로다.
+- **비율의 기준은 `slots`다.** Web은 현재 `a`/`b` 이벤트만 보내고 비율을 보내지 않는다.
+  Unleash 정책 비율과 화면 슬롯 비율을 맞추려면 `slots`를 같이 수정한다. Web 비율을
+  자동으로 받으려면 별도 Web 어댑터 변경이 필요하다.
+- `screen.host`는 dispatcher가 화면 서버에 접속하는 주소다. 기본 `127.0.0.1`(같은 PC)이며,
+  화면을 다른 PC에 두면 그 IP로 바꾼다. `screen.bindHost`는 화면 서버가 여는 주소(기본
+  `0.0.0.0`)다.
+- 화면 서버는 `IVI_INSTANCE`(`p1`, `s01`~`s08`)로 자기 인스턴스를 읽는다.
+- 같은 `dist/`를 공유하므로 빌드는 한 번만 한다. 소스·`config/`·`.env.local`을 바꾸면
+  `npm.cmd run build`를 다시 실행한다.
+- 8대를 띄우려면 production build(`dist/`)가 필요하다. 없으면 `RUN-AB.cmd`가 안내한다.
+- `IVI_MOCK_HOST` 기본값은 `0.0.0.0`이라 같은 네트워크의 브라우저에서 화면에 접근할 수
+  있다. 처음 실행 때 Windows 방화벽이 Node.js 네트워크 허용을 물으면 허용한다.
+- `4173`(Vite preview)과 `4180`(Dashboard)은 피해서 `4200`~`4208`을 쓴다.
 
 ```powershell
 # delivery ZIP에서 production build를 다시 만들 때
@@ -58,72 +86,66 @@ npm.cmd run build
 별도 터미널에서 같은 폴더로 이동한 후 실행한다.
 
 ```powershell
-.\TRIGGER.cmd a          # A 서버(4174)에만 {"event":"a"}
-.\TRIGGER.cmd b          # B 서버(4175)에만 {"event":"b"}
-.\TRIGGER.cmd ab         # a→A 서버, b→B 서버 동시 전송 (로컬 편의 명령)
-.\TRIGGER.cmd reset      # 공통 이벤트는 두 서버에 동시 전송
-.\TRIGGER.cmd reset a    # A 서버에만 전송
-.\TRIGGER.cmd reset b    # B 서버에만 전송
+.\TRIGGER.cmd start        # 시나리오 1: 기능제어 화면(p1) 주행 시작
+.\TRIGGER.cmd start-ab     # 시나리오 2: A/B 8대 동시 주행 시작
+.\TRIGGER.cmd offer        # 기능제어 화면(p1)에 체험권 제안
+.\TRIGGER.cmd reset        # 전체 초기화
+.\TRIGGER.cmd notification # 시나리오 1 알림
+.\TRIGGER.cmd kill         # Kill Switch
+.\TRIGGER.cmd report       # 주행 리포트
 ```
 
 npm script로도 같다.
 
 ```powershell
-npm.cmd run trigger -- a
-npm.cmd run trigger -- b
-npm.cmd run trigger -- ab
-npm.cmd run trigger -- driving
-npm.cmd run trigger -- notification a
+npm.cmd run trigger -- start
+npm.cmd run trigger -- start-ab
+npm.cmd run trigger -- reset
+npm.cmd run trigger -- offer
+npm.cmd run trigger -- notification
 ```
 
-지원 이벤트:
+지원 명령:
 
 ```text
-reset | offer | offer-manual | driving | a | b | ab |
-distance-alert | icjc | notification | destination | kill | report
+start | start-ab | offer | offer-manual | reset |
+notification | destination | kill | report | distance-alert | icjc
 ```
 
-- `a`는 A 서버만, `b`는 B 서버만 받는다. 반대 서버로 보내면 `409`다.
-- `ab`는 **서버가 받는 이벤트가 아니다.** 로컬 Trigger 스크립트가 `a`와 `b`를 각각
-  해당 서버로 동시에 보내는 편의 명령이다. Web은 반드시 `a`, `b`를 따로 보낸다.
-- `reset`, `offer`, `offer-manual`, `driving`, `distance-alert`, `icjc`,
-  `notification`, `destination`, `kill`, `report`는 두 화면의 상태를 맞추기 위해
-  기본적으로 두 서버에 모두 보낸다.
+- `start`는 기능제어 화면(`p1`)을 주행 상태로 시작한다. 체험권 제안은 `offer`다.
+- `start-ab`는 A/B 8대를 동시에 시작한다. Web의 `a`/`b`와 같은 경로를 사용한다.
+- 화면 서버는 `a`/`b`를 받지 않는다. dispatcher가 `a`/`b`를 `start`로 변환해 보낸다.
+- A/B 화면은 `start-ab` 전까지 2D다. A 4대는 2D로 주행하고, B 4대는 3D로 전환한 뒤
+  주행한다. `reset`은 다시 2D 초기 화면으로 돌린다.
+- 공통 이벤트의 기본 대상:
+  - `reset`: 전체 (연결되지 않은 화면은 건너뜀)
+  - `offer`, `offer-manual`, `notification`: 기능제어 화면(`p1`)
+  - `distance-alert`, `icjc`, `destination`, `kill`, `report`: 현재 `default`가 아닌 화면
 - Trigger는 정책이나 Feature Flag를 평가하지 않고 IVI Mock Server에 화면 이벤트를
   직접 전달한다. `offer`와 `offer-manual`은 모두 제안 화면만 표시한다.
 
-```powershell
-# 공통 이벤트를 두 서버에 동시에 보내는 예
-.\TRIGGER.cmd reset
-.\TRIGGER.cmd offer
-.\TRIGGER.cmd driving
-.\TRIGGER.cmd notification
-.\TRIGGER.cmd kill
-.\TRIGGER.cmd report
-```
-
 ## 시연 운영 순서
 
-기능제어·Kill Switch와 A/B Test는 필요한 화면 수가 다르다.
+기능제어·Kill Switch는 1대, A/B Test는 8대를 쓴다.
 
-1. **기능제어·Kill Switch(시나리오 1)**: B(4175, 3D)만 실행한다. 기존 3D 주행
-   화면이 B이므로 A는 띄우지 않는다.
-2. **시나리오 1 종료 후**: `.\TRIGGER.cmd reset b`로 B를 초기 화면으로 되돌린다.
-   `report`는 자동 전송되지 않으므로 보통 `destination-overview`에서 끝나지만,
-   초기 화면부터 다시 시작하려면 초기화한다. B가 `report`·`driving`·알림 상태이면
-   A/B의 `b` 이벤트가 `409`로 거부된다.
-3. **A/B Test 직전**: `RUN-A-PC.cmd`로 A(4174, 2D)를 추가 실행하고 두 화면을
-   배치한다. A는 새로 시작하므로 기본 화면이다.
-4. **A/B Test**: Web에서 정책을 활성화하면 `a`는 A(4174), `b`는 B(4175)로 각각
-   전송된다.
+1. **기능제어·Kill Switch(시나리오 1)**: `RUN.cmd`를 실행한다. dispatcher와
+   기능제어 화면(`p1`, 3D, `http://127.0.0.1:4200`)만 뜬다. 브라우저에서
+   `http://127.0.0.1:4176`을 열면 `p1` 1대가 전체 화면으로 보인다.
+2. **시나리오 1 종료 후**: `.\TRIGGER.cmd reset`으로 초기화한다. `p1`이 `report`·
+   `driving`·알림 상태이면 다음 `start`/`b`가 `409`로 거부된다.
+3. **A/B Test**: `RUN.cmd`를 종료하고 `RUN-AB.cmd`를 실행한다. dispatcher와
+   A/B 8대가 뜬다. 브라우저에서 `http://127.0.0.1:4176`을 열면 4×2로 한 화면에 보인다.
+4. **A/B Test 시작**: Web에서 정책을 활성화하면 Web은 지금처럼 `a`를 `4174`, `b`를
+   `4175`로 보낸다. dispatcher가 `a`를 A 4대(2D 주행), `b`를 B 4대(3D 전환 후 주행)에
+   전달한다. 활성화 전에는 8대 모두 2D 초기 화면이다. 화면은 `http://127.0.0.1:4176`에서
+   한 창에 자동 정렬해 볼 수 있다.
 
-B만 실행 중일 때 공통 이벤트를 수동으로 보낼 때는 `.\TRIGGER.cmd <event> b`처럼
-대상을 지정한다. A가 꺼져 있으면 기본 fan-out은 A 연결 오류를 로그로 남긴다.
+단일 화면만 띄운 상태에서 공통 이벤트를 보낼 때는 `.\TRIGGER.cmd <event> p1`처럼
+인스턴스를 지정한다. `RUN.cmd`에서는 A 그룹이 없으므로 `a`를 보내면 `502`다.
 
-현재 시연 기준은 B(3D)다. 시나리오 1을 2D로 보여주기로 한 경우에만 A를 단독
-실행하고, A/B 직전에 B를 추가한다.
+현재 시연 기준은 3D(`p1`)다. A/B는 2D에서 시작해 B만 3D로 전환된다.
 
-**기능제어·Kill Switch(시나리오 1) 권장 순서 — B 단독:**
+**기능제어·Kill Switch(시나리오 1) 권장 순서 — p1 단독:**
 
 ```text
 reset → offer → 수락 Touch → 적용 중(2초) → 완료 확인 Touch → (활성화 화면에서) driving
@@ -171,11 +193,10 @@ Three.js로 직접 그리며 Google 지도 타일이나 API Key, 인터넷 없�
 
 ## Web 연동 — A/B 시작
 
-Operation Web은 A/B 정책을 활성화하면 **두 서버에 각각** 요청을 보낸다. 한 요청으로
-두 화면을 시작할 수 없다. RC카 자동 Trigger(`offer`, `notification`)는 기존처럼
-Jetson SSE로 계속 받으며, 두 서버가 같은 SSE를 각자 구독한다.
+Operation Web은 수정하지 않는다. A/B 정책을 활성화하면 지금처럼 `a`를 A entry,
+`b`를 B entry로 보낸다. dispatcher가 각 그룹의 화면 인스턴스로 나눠 보낸다.
 
-### A 서버 — 2D
+### A entry — A 그룹
 
 ```http
 POST http://<IVI PC IP>:4174/mock/trigger
@@ -184,7 +205,7 @@ Content-Type: application/json
 {"event":"a"}
 ```
 
-### B 서버 — 3D
+### B entry — B 그룹
 
 ```http
 POST http://<IVI PC IP>:4175/mock/trigger
@@ -193,7 +214,9 @@ Content-Type: application/json
 {"event":"b"}
 ```
 
-두 요청은 동시에 보내는 것이 좋다.
+두 요청은 동시에 보내는 것이 좋다. B entry의 `offer`/`notification`은 기능제어 화면
+(`p1`, `4200`)로, `b`는 A/B B 그룹(`4205`~`4208`)으로 간다. `p1`은 A/B B 그룹에
+포함되지 않는다.
 
 ```ts
 const A_TRIGGER_URL = "http://192.168.219.100:4174/mock/trigger";
@@ -209,7 +232,7 @@ async function postIvi(url: string, event: "a" | "b") {
   if (!response.ok) {
     throw new Error(`${url} HTTP ${response.status}: ${body.error ?? "trigger failed"}`);
   }
-  return body as { status: "ok"; state: string };
+  return body as { ok: true; event: "a" | "b"; delivered: number };
 }
 
 const results = await Promise.allSettled([
@@ -221,51 +244,60 @@ for (const result of results) {
 }
 ```
 
-- `fetch`는 `409`/`400`에서 reject되지 않는다. 반드시 `response.ok`를 확인한다.
-- 성공: `200 {"status":"ok","state":"driving"}`.
-- 잘못된 서버: A 서버에 `b`, B 서버에 `a`를 보내면 `409`. 응답에 `variant`,
-  `acceptedEvent`, `receivedEvent`가 포함된다.
-- 화면 상태 불일치: `409`. `a`/`b`는 `default`, `safe-default`,
-  `destination-overview`에서만 받는다.
+- 성공: `200 {"ok":true,"event":"a","target":{"variant":"a"},"delivered":4,"failed":0,...}`.
+- 잘못된 entry: A entry에 `b`, B entry에 `a`를 보내면 `409`. 응답에 `acceptedEvent`,
+  `receivedEvent`가 포함된다.
+- 일부 화면이 응답하지 않거나 상태가 맞지 않으면 `502`와 화면별 `results`가 온다.
+  Web은 `response.ok`를 확인하므로 콘솔에 실패 로그가 남고 시연은 계속된다.
+- `a`/`b`는 각 화면의 `default`, `safe-default`, `destination-overview`에서만 받는다.
+  A/B 화면은 `start` 전까지 2D이고, `b`를 받은 B 화면은 3D로 전환한 뒤 주행한다.
 - 지원하지 않는 이벤트(예전 `ab` 포함): `400`.
-- `/mock/trigger`, `/health`, `/runtime-config`는 CORS를 허용한다(RC카 서버와 같음).
-- 시작 로그의 `trigger from network` 줄에서 Web에 넣을 IP와 포트를 확인할 수 있다.
-- `GET /runtime-config`는 해당 서버의 `variant`, `view`, `port`, `event`를 반환한다.
-  `GET /health`는 현재 시나리오 상태까지 반환한다.
+- dispatcher의 `/mock/trigger`, `/health`, `/topology`, `/wall`은 CORS를 허용한다.
+- dispatcher의 `GET /health`는 기능제어 1대와 A/B 8대의 상태를 합쳐서 보여 준다.
+- 각 화면의 `GET /runtime-config`는 `instance`, `variant`, `view`, `port`,
+  `acceptedEvent`를 반환한다.
 
-### 공통 이벤트도 두 서버에 보낸다
+### 주행 시작
 
-두 화면의 상태를 맞추려면 아래 이벤트를 **A와 B 양쪽에** 보낸다.
+시나리오 1은 `start`, 시나리오 2는 `start-ab`를 쓴다.
+`distance-alert`, `icjc`, `destination`, `kill`, `report`는 현재 `default`가 아닌
+화면에만 전달되므로, A/B 중에는 8대 모두, 시나리오 1에서는 기능제어 화면(`p1`) 1대만
+받는다. 상태가 맞지 않는 화면은 결과에 `409`로 표시된다.
 
-```text
-reset, offer, offer-manual, driving, distance-alert, icjc,
-notification, destination, kill, report
+```powershell
+.\TRIGGER.cmd start
+.\TRIGGER.cmd start-ab
+.\TRIGGER.cmd notification
 ```
 
-예를 들어 Web이 Kill을 수동으로 보낼 때도 A와 B 양쪽에 `kill`을 보내야 한다. 한쪽에만
-보내면 그 화면만 Safe Default로 넘어가 두 변형의 상태가 어긋난다. RC카 SSE로 오는
-`offer`/`notification`은 각 서버가 독립적으로 받으므로 Web이 중복 전송할 필요는 없다.
+RC카 SSE로 오는 `offer`/`notification`은 시나리오 1의 기능제어 화면(`p1`)만 구독한다.
+A/B 실행(`RUN-AB.cmd`)에서는 RC SSE를 끈다.
 
-기존 Operation Web 어댑터(`iviTriggerAdapter.ts`)는 단일 주소와 `ab` 이벤트만 알고
-있다. 연동하려면 A 주소(`4174`)와 B 주소(`4175`)를 따로 저장하고, A/B 활성화 시
-`a`와 `b`를 각각 보내며, 공통 이벤트는 두 주소로 fan-out하도록 바꾼다.
+## A/B 화면
 
-## A/B 두 서버 화면
-
-- A 서버는 전체 화면 2D 내비게이션 지도(Variant A), B 서버는 전체 화면 3D 주행
-  (Variant B)을 표시한다. 한 브라우저 창 안에서 화면을 나누지 않는다.
-- 두 화면은 같은 시나리오 상태와 같은 주행 시간표를 따르지만, 각자 독립된 서버
-  프로세스에서 실행된다. 따라서 자동 동작(주행 종료, IC·JC 진행, 정차 후 자동 kill)도
-  각 서버에서 각자 수행한다.
-- A와 B의 상태를 맞추려면 공통 이벤트를 양쪽에 보낸다. `reset`은 두 서버를 각각 초기
-  화면으로 돌린다.
+- 기본 배치는 A 4대(2D 내비게이션) + B 4대(초기 2D → A/B 활성화 시 3D 주행)다.
+  각 화면은 독립된 서버 프로세스에서 실행되며, 같은 시나리오 상태와 주행 시간표를 따른다.
+- 기능제어 화면(`p1`, 3D, `4200`)은 A/B 8대와 분리되어 있다. 시나리오 1에서만 사용한다.
+- A와 B의 상태를 맞추려면 공통 이벤트를 dispatcher로 보낸다. `reset`은 실행 중인
+  화면을 모두 2D 초기 화면으로 돌린다.
 - A의 2D 지도 설정: `config/drive-3d.json`의 `map2d`(축척, 카메라 높이, 경로선 색·폭,
   퍽 크기·색, 블록·건물 생성 값). 건물 배치는 고정 Seed로 만든 가상 배치다.
 - 정상 3D 가상 도로는 Google 지도/API Key/인터넷 없이 동작한다. 다만 화면 아래의
-  Google 지도 레이어는 키가 있으면 로드되므로, B(4175)에서 키의 웹사이트 제한이
-  4174만 허용되어 있으면 콘솔에 오류가 남을 수 있다. 3D가 실패해 Google 지도
-  폴백을 4175에서 실제로 사용할 때만 Google Cloud의 웹사이트 제한에
-  `http://127.0.0.1:4175`를 추가한다.
+  Google 지도 레이어는 키가 있으면 로드되므로, 키의 웹사이트 제한에 화면 포트
+  (`http://127.0.0.1:4200`~`4208`)를 추가해야 할 수 있다. 3D가 실패해 Google 지도
+  폴백을 실제로 사용할 때만 필요하다.
+
+### 화면 보기 (4176)
+
+`RUN.cmd` 또는 `RUN-AB.cmd`를 실행한 뒤 브라우저에서
+`http://127.0.0.1:4176`을 연다.
+
+- 실행 중인 화면만 자동으로 배치한다.
+  - 시나리오 1: `p1` 1대 전체 화면
+  - A/B: `s01`~`s08` 4×2 전체
+- 별도 wall 명령은 없다. 4176은 dispatcher가 제공하는 보기 페이지다.
+- 4176은 CLI 제어 포트도 겸한다. `TRIGGER.cmd`는 내부적으로 4176으로 보낸다.
+- 브라우저 헤더를 없애려면 Edge/Chrome에서 `F11` 또는 kiosk 모드로 열면 된다.
 
 ## 빌드
 

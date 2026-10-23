@@ -1,6 +1,36 @@
-# IVI App Mock — Direct Trigger 3D + A/B Deliverable (2026-10-20)
+# IVI App Mock — Direct Trigger 3D + Dispatcher 10 화면 Deliverable (2026-10-22)
 
-## 2026-10-20 변경 — A/B 두 서버
+## 2026-10-22 변경 — Dispatcher + 10 화면
+
+- Operation Web은 수정하지 않는다. Web은 지금처럼 `a`를 `4174`, `b`를 `4175`로 보낸다.
+- `server/trigger-dispatcher.mjs`가 4174/4175 요청을 받아 화면 인스턴스로 fan-out한다.
+  - A entry `4174`: `a` → A 그룹
+  - B entry `4175`: `b` → B 그룹, `offer`/`notification` → 기능제어 화면(`p1`)
+  - control `4176`: CLI용 `start`, `reset`, 개별 인스턴스 지정
+- 화면 인스턴스는 `config/topology.json`으로 정한다.
+  - 기능제어 `p1`: `4200`, 3D. A/B 슬롯과 분리.
+  - A/B: `4201`~`4208`. 4:4면 A 4대(`4201`~`4204`), B 4대(`4205`~`4208`).
+- A/B 화면은 모두 **2D로 시작**한다. `start`를 받으면 A는 2D로 주행하고, B는 3D로
+  전환한 뒤 주행한다. `reset`은 다시 2D로 돌린다.
+- 화면 서버는 `a`/`b`를 받지 않고 `start`와 시나리오 이벤트만 받는다. dispatcher가
+  `a`/`b`를 `start`로 변환한다.
+- 기능제어·Kill Switch는 `RUN.cmd`(dispatcher + `p1`), A/B는
+  `RUN-AB.cmd`(dispatcher + 8대)로 실행한다.
+- 화면 보기는 `http://127.0.0.1:4176` 하나다. 실행 중인 화면만 자동으로 배치한다
+  (1대면 전체, A/B 8대면 4×2 전체). 별도 wall 명령은 없다.
+- `RUN-A-PC.cmd`/`RUN-B-PC.cmd`는 새 구조에서 사용하지 않는다.
+- 4:4를 5:3으로 바꾸려면 `slots`만 수정한다. Web 요청은 그대로다.
+- `GET /runtime-config`는 `instance`, `variant`, `view`, `port`, `acceptedEvent`를
+  반환한다. dispatcher의 `GET /health`는 `p1` + A/B 8대 상태를 합쳐서 보여 준다.
+- 실행 파일: `RUN.cmd`, `RUN-AB.cmd`.
+- Google 지도 폴백은 유지한다. 정상 3D 가상 도로는 Google 키를 쓰지 않으며,
+  화면 포트(`4200`~`4208`)에서 폴백을 실제로 사용할 때만 키의 웹사이트 제한에 해당
+  주소를 추가한다.
+
+## 이전 방식 (2026-10-20) — A/B 두 서버
+
+> 2026-10-22 dispatcher 구조로 대체되었다. 같은 구조에서 `slots`를 `["a","b"]`로
+> 두면 A 1대 + B 1대로 재현할 수 있다. 아래 설명은 이전 전달본의 동작이다.
 
 - A/B를 한 화면 분할에서 **두 서버/두 화면**으로 변경했다.
   - Variant A: `IVI_VARIANT=a`, 기본 포트 `4174`, 전체 화면 2D 내비게이션.
@@ -61,16 +91,18 @@
 
 ## 실행
 
-Windows 전달본은 production build(`dist/`)를 포함한다. 터미널 두 개에서
-`RUN-A-PC.cmd`, `RUN-B-PC.cmd`를 각각 실행하면 별도 npm 설치 없이 두 서버가 바로
-시작된다.
+Windows 전달본은 production build(`dist/`)를 포함한다. 별도 npm 설치 없이
+`RUN.cmd` 또는 `RUN-AB.cmd`로 dispatcher와 화면을 시작한다.
 
-- Variant A(2D): `http://127.0.0.1:4174`
-- Variant B(3D): `http://127.0.0.1:4175`
+- 시나리오 1: `RUN.cmd` → 기능제어 `p1`(3D) `http://127.0.0.1:4200`
+- A/B: `RUN-AB.cmd` → A 4대 `4201`~`4204`, B 4대 `4205`~`4208`
+  (모두 2D로 시작, B는 활성화 시 3D)
+- 화면 보기: `RUN.cmd`/`RUN-AB.cmd` 실행 후 `http://127.0.0.1:4176`
+- Web entry: `4174`(A), `4175`(B), CLI control `4176`
 
-화면 Trigger는 세 번째 터미널에서 `TRIGGER.cmd <명령>`으로 전송한다. `a`/`b`는
-각 변형 서버로만, `ab`는 A와 B 서버로 동시에 보낸다. 공통 이벤트는 기본으로 두
-서버에 모두 전송한다.
+화면 Trigger는 별도 터미널에서 `TRIGGER.cmd <명령>`으로 전송한다.
+`start`는 시나리오 1, `start-ab`는 시나리오 2 주행 시작이다. `offer`/`reset`과
+시나리오 이벤트는 dispatcher 제어 포트로 보낸다.
 
 소스를 수정해 다시 빌드하려면 다음을 실행한다.
 
