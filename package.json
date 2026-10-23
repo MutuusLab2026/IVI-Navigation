@@ -7,6 +7,9 @@
     "dev": "node server/mock-server.mjs --dev",
     "build": "tsc --noEmit && vite build",
     "start": "node server/mock-server.mjs",
+    "dispatcher": "node server/trigger-dispatcher.mjs",
+    "run:single": "node scripts/run-topology.mjs single",
+    "run:ab": "node scripts/run-topology.mjs ab",
     "trigger": "node scripts/direct-trigger.mjs"
   },
   "dependencies": {

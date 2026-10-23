@@ -1,0 +1,20 @@
+{
+  "dispatcher": {
+    "host": "0.0.0.0",
+    "aEntryPort": 4174,
+    "bEntryPort": 4175,
+    "controlPort": 4176
+  },
+  "screen": {
+    "host": "127.0.0.1",
+    "bindHost": "0.0.0.0"
+  },
+  "primary": {
+    "id": "p1",
+    "port": 4200,
+    "variant": "b",
+    "view": "3d"
+  },
+  "basePort": 4201,
+  "slots": ["a", "a", "a", "a", "b", "b", "b", "b"]
+}

@@ -4,6 +4,7 @@ import { networkInterfaces } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { subscribeRcEvents } from "./rc-event-stream.mjs";
+import { findInstance, loadTopology } from "./topology.mjs";
 
 const rootDir = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const distDir = join(rootDir, "dist");
@@ -11,19 +12,54 @@ const scenarioTiming = JSON.parse(
   readFileSync(join(rootDir, "config", "scenario-timing.json"), "utf8"),
 );
 const isDev = process.argv.includes("--dev");
-const requestedVariant = (process.env.IVI_VARIANT ?? "a").trim().toLowerCase();
+
+// 새 구조: IVI_INSTANCE(s01..s08)가 config/topology.json에서 variant/port/view를 정한다.
+// IVI_INSTANCE가 없으면 IVI_VARIANT/IVI_MOCK_PORT로 한 대를 직접 띄울 수 있다(디버그용).
+let runtimeTopology = null;
+const requestedInstance = (process.env.IVI_INSTANCE ?? "").trim().toLowerCase();
+if (requestedInstance) {
+  try {
+    runtimeTopology = loadTopology();
+  } catch (error) {
+    console.error(`[IVI MOCK][ERROR] ${error.message}`);
+    process.exit(1);
+  }
+}
+const runtimeInstance = runtimeTopology ? findInstance(runtimeTopology, requestedInstance) : null;
+if (requestedInstance && !runtimeInstance) {
+  console.error(
+    `[IVI MOCK][ERROR] Unknown IVI_INSTANCE "${requestedInstance}". Known: ${runtimeTopology.all.map((entry) => entry.id).join(", ")}`,
+  );
+  process.exit(1);
+}
+const requestedVariant = (
+  runtimeInstance?.variant
+  ?? process.env.IVI_VARIANT
+  ?? "a"
+).trim().toLowerCase();
 if (requestedVariant !== "a" && requestedVariant !== "b") {
   console.error(`[IVI MOCK][ERROR] IVI_VARIANT must be "a" or "b" (received "${process.env.IVI_VARIANT}").`);
   process.exit(1);
 }
 const variant = requestedVariant;
-const view = variant === "a" ? "2d" : "3d";
-// Variant A and B normally run as two processes on the same PC. Each process
-// owns one variant event (`a` or `b`) and one port.
-const defaultPort = variant === "a" ? 4174 : 4175;
+const role = runtimeInstance?.role ?? "ab";
+const activatedView =
+  runtimeInstance?.activatedView
+  ?? runtimeInstance?.view
+  ?? (variant === "a" ? "2d" : "3d");
+const requestedInitialView = (process.env.IVI_INITIAL_VIEW ?? "").trim().toLowerCase();
+const initialView =
+  requestedInitialView === "2d" || requestedInitialView === "3d"
+    ? requestedInitialView
+    : (role === "primary" ? activatedView : "2d");
+// A/B 화면은 2d로 시작하고 start에서 activatedView(a=2d, b=3d)로 바뀐다.
+let currentView = initialView;
+const instanceId = runtimeInstance?.id ?? (process.env.IVI_INSTANCE?.trim() || variant);
+// 화면 프로세스는 한 인스턴스만 담당한다. 포트는 topology에서 나오며 IVI_MOCK_PORT로 덮어쓸 수 있다.
+const defaultPort = runtimeInstance?.port ?? (variant === "a" ? 4174 : 4175);
 // Like the RC car server: reachable from other devices on the same network, so
 // the Operation Web (browser on any PC) can send the variant trigger.
-const host = process.env.IVI_MOCK_HOST ?? "0.0.0.0";
+const host = process.env.IVI_MOCK_HOST ?? runtimeTopology?.screen.bindHost ?? "0.0.0.0";
 const port = Number.parseInt(process.env.IVI_MOCK_PORT ?? String(defaultPort), 10);
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   console.error(`[IVI MOCK][ERROR] Invalid IVI_MOCK_PORT: ${process.env.IVI_MOCK_PORT}`);
@@ -40,10 +76,9 @@ const triggerRules = new Map([
   ["offer", { from: "default", to: "offer" }],
   ["offer-manual", { from: "default", to: "offer" }],
   ["driving", { from: null, to: "driving" }],
-  // Variant A/B start events sent by the Operation Web when an A/B policy is
-  // activated: the A server accepts `a` (2D) and the B server accepts `b` (3D).
-  ["a", { from: new Set(["default", "safe-default", "destination-overview"]), to: "driving" }],
-  ["b", { from: new Set(["default", "safe-default", "destination-overview"]), to: "driving" }],
+  // dispatcher가 Operation Web의 a/b를 start로 변환해 보낸다. 화면은 자기 variant를
+  // 이미 알고 있으므로 이벤트에 variant를 싣지 않는다.
+  ["start", { from: new Set(["default", "safe-default", "destination-overview"]), to: "driving" }],
   ["distance-alert", { from: drivingStates, to: "following-distance-alert" }],
   ["icjc", { from: drivingStates, to: "icjc-approach" }],
   ["notification", { from: drivingStates, to: "feature-problem-notification" }],
@@ -159,6 +194,14 @@ function broadcastEvent(eventName, state) {
   }
 }
 
+// A/B 화면의 2D↔3D 전환을 브라우저에 알린다. 화면은 start/reset에서만 바뀐다.
+function setView(next) {
+  if (next !== "2d" && next !== "3d") return;
+  if (currentView === next) return;
+  currentView = next;
+  broadcastEvent("view", next);
+}
+
 function scheduleTransientDismiss(state) {
   const rule = transientRules.get(state);
   if (!rule) return;
@@ -241,6 +284,7 @@ const server = createServer(async (request, response) => {
     sendJson(response, 200, {
       app: "ivi-app-mock",
       status: "ok",
+      instance: instanceId,
       state: currentState,
       mode: "direct-trigger",
       scenarioPhase,
@@ -248,19 +292,20 @@ const server = createServer(async (request, response) => {
       safeDefaultReceived,
       rcLink: rcLink?.status,
       variant,
-      view,
+      view: currentView,
       port,
-      acceptedEvent: variant,
+      acceptedEvent: "start",
     });
     return;
   }
 
   if (request.method === "GET" && url.pathname === "/runtime-config") {
     sendJson(response, 200, {
+      instance: instanceId,
       variant,
-      view,
+      view: currentView,
       port,
-      event: variant,
+      acceptedEvent: "start",
     });
     return;
   }
@@ -273,6 +318,7 @@ const server = createServer(async (request, response) => {
     });
     clients.add(response);
     response.write(`event: scenario\ndata: ${currentState}\n\n`);
+    response.write(`event: view\ndata: ${currentView}\n\n`);
     request.on("close", () => clients.delete(response));
     return;
   }
@@ -280,30 +326,13 @@ const server = createServer(async (request, response) => {
   if (request.method === "POST" && url.pathname === "/mock/trigger") {
     try {
       const payload = await readJson(request);
-      if (payload.event === "ab") {
-        sendJson(response, 400, {
-          error:
-            'The "ab" event was replaced by separate server events. Send "a" to the A server (2D) and "b" to the B server (3D).',
-          allowed: [...triggerRules.keys()],
-        });
-        return;
-      }
-      if ((payload.event === "a" || payload.event === "b") && payload.event !== variant) {
-        console.error(
-          `[IVI MOCK] rejected variant event=${payload.event} variant=${variant} from=${request.socket.remoteAddress ?? "unknown"}`,
-        );
-        sendJson(response, 409, {
-          error: `This is the Variant ${variant.toUpperCase()} server; it accepts only the "${variant}" variant event.`,
-          variant,
-          acceptedEvent: variant,
-          receivedEvent: payload.event,
-        });
-        return;
-      }
-      const rule = triggerRules.get(payload.event);
+      const eventName = typeof payload.event === "string" ? payload.event.trim().toLowerCase() : "";
+      const rule = triggerRules.get(eventName);
       if (!rule) {
         sendJson(response, 400, {
           error: "Unsupported demo trigger",
+          instance: instanceId,
+          acceptedEvent: "start",
           allowed: [...triggerRules.keys()],
         });
         return;
@@ -315,7 +344,7 @@ const server = createServer(async (request, response) => {
           ? rule.from.has(currentState)
           : currentState === rule.from);
       if (!validFrom) {
-        console.error(`[IVI MOCK] rejected trigger event=${payload.event} from=${caller} state=${currentState}`);
+        console.error(`[IVI MOCK] rejected trigger instance=${instanceId} event=${eventName} from=${caller} state=${currentState}`);
         sendJson(response, 409, {
           error: "Demo trigger is not valid in the current screen",
           state: currentState,
@@ -324,31 +353,34 @@ const server = createServer(async (request, response) => {
         });
         return;
       }
-      if (["reset", "driving", "a", "b"].includes(payload.event)) {
+      if (["reset", "driving", "start"].includes(eventName)) {
         playbackStopHandled = false;
         safeDefaultReceived = false;
       }
-      if (payload.event === "reset") clearActivationAppliedTimer();
-      if (payload.event === "kill") safeDefaultReceived = true;
-      if (payload.event === "destination") playbackStopHandled = true;
-      if (["reset", "destination", "kill", "report"].includes(payload.event)) {
+      if (eventName === "reset") clearActivationAppliedTimer();
+      if (eventName === "kill") safeDefaultReceived = true;
+      if (eventName === "destination") playbackStopHandled = true;
+      if (["reset", "destination", "kill", "report"].includes(eventName)) {
         clearDrivingSequenceTimers();
       }
       scenarioPhase =
-        payload.event === "reset"
+        eventName === "reset"
           ? "idle"
-          : payload.event === "offer" || payload.event === "offer-manual"
+          : eventName === "offer" || eventName === "offer-manual"
             ? "offer"
-          : payload.event === "destination"
+          : eventName === "destination"
             ? "destination-ready"
-            : (payload.event === "a" || payload.event === "b")
+            : eventName === "start"
               ? "driving"
-              : payload.event;
-      broadcast(rule.to, `operator-${payload.event}`);
-      if (payload.event === "driving" || payload.event === "a" || payload.event === "b") {
+              : eventName;
+      // A/B 화면: start/driving에서 슬롯 variant의 view로 전환하고, reset에서 초기 2d로 돌린다.
+      if (eventName === "start" || eventName === "driving") setView(activatedView);
+      if (eventName === "reset") setView(initialView);
+      broadcast(rule.to, `operator-${eventName}`);
+      if (eventName === "driving" || eventName === "start") {
         scheduleDrivingSequence();
       }
-      console.log(`[IVI MOCK] applied trigger event=${payload.event} from=${caller} state=${currentState}`);
+      console.log(`[IVI MOCK] applied trigger instance=${instanceId} event=${eventName} from=${caller} state=${currentState}`);
       sendJson(response, 200, { status: "ok", state: currentState });
     } catch {
       sendJson(response, 400, { error: "Invalid JSON payload" });
@@ -444,7 +476,7 @@ process.once("SIGTERM", () => {
 
 server.on("error", async (error) => {
   if (error.code === "EADDRINUSE") {
-    console.error(`[IVI MOCK][ERROR] Variant ${variant.toUpperCase()} http://${host}:${port} is already in use.`);
+    console.error(`[IVI MOCK][ERROR] Instance ${instanceId} http://${host}:${port} is already in use.`);
     console.error("[IVI MOCK][ERROR] Stop the existing listener or set IVI_MOCK_PORT to another port.");
     await vite?.close();
     process.exit(1);
@@ -455,39 +487,35 @@ server.on("error", async (error) => {
 
 server.listen(port, host, () => {
   console.log(`[IVI MOCK] ${isDev ? "development" : "production"} server`);
-  console.log(`[IVI MOCK] variant=${variant.toUpperCase()} view=${view} event=${variant}`);
+  console.log(`[IVI MOCK] instance=${instanceId} variant=${variant.toUpperCase()} view=${currentView} event=start`);
   console.log(`[IVI MOCK] http://${host}:${port}`);
   if (host === "0.0.0.0") {
-    // Addresses other devices (Operation Web) can use for POST /mock/trigger.
+    // Addresses the dispatcher (and manual tests) can use for POST /mock/trigger.
     const lan = Object.values(networkInterfaces()).flat()
       .filter((entry) => entry && entry.family === "IPv4" && !entry.internal)
       .map((entry) => `http://${entry.address}:${port}/mock/trigger`);
     console.log(`[IVI MOCK] screen: http://127.0.0.1:${port}`);
     for (const address of lan) {
-      console.log(`[IVI MOCK] trigger from network: POST ${address} {"event":"${variant}"}`);
+      console.log(`[IVI MOCK] trigger from network: POST ${address} {"event":"start"}`);
     }
   }
   console.log("[IVI MOCK] mode=direct-trigger");
   rcLink = subscribeRcEvents({
     url: process.env.IVI_RC_EVENTS_URL ?? "http://192.168.219.100:8080/ivi/events",
     onEvent: ({ event, requestId }) => {
-      if ((event === "a" || event === "b") && event !== variant) {
-        console.error(`[RC LINK] ignored variant event=${event} variant=${variant} request=${requestId}`);
-        return;
-      }
       const rule = triggerRules.get(event);
       if (!rule) {
-        console.error(`[RC LINK] unsupported event=${event} request=${requestId}`);
+        console.error(`[RC LINK] instance=${instanceId} unsupported event=${event} request=${requestId}`);
         return;
       }
       const valid = rule.from instanceof Set ? rule.from.has(currentState) : currentState === rule.from;
       if (!valid) {
-        console.error(`[RC LINK] rejected event=${event} request=${requestId} state=${currentState}`);
+        console.error(`[RC LINK] instance=${instanceId} rejected event=${event} request=${requestId} state=${currentState}`);
         return;
       }
       scenarioPhase = event;
       broadcast(rule.to, `rc-complete-${event}`);
-      console.log(`[RC LINK] applied event=${event} request=${requestId} state=${currentState}`);
+      console.log(`[RC LINK] instance=${instanceId} applied event=${event} request=${requestId} state=${currentState}`);
     },
   });
 });

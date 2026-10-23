@@ -25,6 +25,7 @@ import RouteBanner, { type BannerManeuver } from "./RouteBanner";
 import type { NavigationGuidanceData } from "./navigationGuidanceModel";
 import NavigationGuidance from "./NavigationGuidance";
 import SafeDefaultNotification from "./SafeDefaultNotification";
+import SystemClock from "./SystemClock";
 import {
   TrialActiveArtwork,
   TrialAppliedArtwork,
@@ -127,7 +128,7 @@ const toBannerManeuver = (maneuver: string): BannerManeuver =>
   /RIGHT/i.test(maneuver) ? "RIGHT" : /LEFT/i.test(maneuver) ? "LEFT" : "STRAIGHT";
 
 type AppProps = {
-  // Driving map: "2d" on the Variant A server, "3d" on the Variant B server.
+  // Driving map: "2d" on A screens (variant a), "3d" on B screens (variant b).
   view?: "3d" | "2d";
 };
 
@@ -143,6 +144,11 @@ export default function App({ view = "3d" }: AppProps) {
   const [transientExitScenario, setTransientExitScenario] =
     useState<ScenarioState | null>(null);
   const [drive3dStatus, setDrive3dStatus] = useState<Drive3DStatus>("loading");
+  // A/B 화면은 2d로 시작하고, 서버가 start에서 보내는 view 이벤트로 3d로 전환한다.
+  const [currentView, setCurrentView] = useState<"3d" | "2d">(view);
+  useEffect(() => {
+    setCurrentView(view);
+  }, [view]);
   const handlePlaybackStop = useCallback(
     ({
       durationSeconds,
@@ -218,11 +224,18 @@ export default function App({ view = "3d" }: AppProps) {
         setTransientExitScenario(event.data as ScenarioState);
       }
     };
+    const updateView = (event: MessageEvent<string>) => {
+      if (event.data === "2d" || event.data === "3d") {
+        setCurrentView(event.data);
+      }
+    };
     events.addEventListener("scenario", updateScenario as EventListener);
     events.addEventListener("transient-exit", startTransientExit as EventListener);
+    events.addEventListener("view", updateView as EventListener);
     return () => {
       events.removeEventListener("scenario", updateScenario as EventListener);
       events.removeEventListener("transient-exit", startTransientExit as EventListener);
+      events.removeEventListener("view", updateView as EventListener);
       events.close();
     };
   }, []);
@@ -392,7 +405,7 @@ export default function App({ view = "3d" }: AppProps) {
             stopRequested={scenario === "feature-problem-notification"}
             onStoppedForNotice={handleStoppedForNotice}
             layout={isPreDriveScene ? "home" : "driving"}
-            view={view}
+            view={currentView}
           />
         )}
 
@@ -412,6 +425,8 @@ export default function App({ view = "3d" }: AppProps) {
           alt=""
           draggable={false}
         />
+
+        <SystemClock />
 
         {isMapOverview && (
           <img

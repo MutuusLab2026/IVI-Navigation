@@ -1,13 +1,13 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("reset", "offer", "offer-manual", "driving", "a", "b", "ab", "distance-alert", "icjc", "notification", "destination", "kill", "report")]
+    [ValidateSet("reset", "offer", "offer-manual", "driving", "start", "a", "b", "ab", "distance-alert", "icjc", "notification", "destination", "kill", "report")]
     [string]$Command,
 
     [switch]$Local,
 
-    [ValidateSet("both", "a", "b")]
-    [string]$Target = "both",
+    [ValidateSet("default", "a", "b", "all")]
+    [string]$Target = "default",
 
     [string]$JetsonDestination = "user@192.168.219.100",
 
@@ -15,28 +15,39 @@ param(
     [int]$PortA = 4174,
 
     [ValidateRange(1, 65535)]
-    [int]$PortB = 4175
+    [int]$PortB = 4175,
+
+    [ValidateRange(1, 65535)]
+    [int]$ControlPort = 4176
 )
 
 $ErrorActionPreference = "Stop"
 
-# a/b select their own server; ab starts both variants. Other events go to both
-# servers by default so the two full-screen variants stay in the same state.
+# a/b/ab는 Operation Web과 같은 외부 entry(4174/4175)를 시험한다.
+# start와 공통 시나리오 이벤트는 dispatcher 제어 포트(4176)로 보내 대상(variant)을 지정한다.
 $sends = @(switch ($Command) {
-    "a" { @{ Event = "a"; Port = $PortA } }
-    "b" { @{ Event = "b"; Port = $PortB } }
+    "a" { @{ Port = $PortA; Body = @{ event = "a" } } }
+    "b" { @{ Port = $PortB; Body = @{ event = "b" } } }
     "ab" {
-        @{ Event = "a"; Port = $PortA }
-        @{ Event = "b"; Port = $PortB }
+        @{ Port = $PortA; Body = @{ event = "a" } }
+        @{ Port = $PortB; Body = @{ event = "b" } }
+    }
+    "start" {
+        if ($Target -eq "default") {
+            throw "start requires -Target a, b, or all."
+        }
+        if ($Target -eq "all") {
+            @{ Port = $ControlPort; Body = @{ event = "start"; variant = "a" } }
+            @{ Port = $ControlPort; Body = @{ event = "start"; variant = "b" } }
+        } else {
+            @{ Port = $ControlPort; Body = @{ event = "start"; variant = $Target } }
+        }
     }
     default {
-        if ($Target -eq "a") {
-            @{ Event = $Command; Port = $PortA }
-        } elseif ($Target -eq "b") {
-            @{ Event = $Command; Port = $PortB }
+        if ($Target -eq "a" -or $Target -eq "b") {
+            @{ Port = $ControlPort; Body = @{ event = $Command; variant = $Target } }
         } else {
-            @{ Event = $Command; Port = $PortA }
-            @{ Event = $Command; Port = $PortB }
+            @{ Port = $ControlPort; Body = @{ event = $Command } }
         }
     }
 })
@@ -46,12 +57,12 @@ if ($Local) {
     foreach ($send in $sends) {
         try {
             $uri = "http://127.0.0.1:$($send.Port)/mock/trigger"
-            $payload = @{ event = $send.Event } | ConvertTo-Json -Compress
+            $payload = $send.Body | ConvertTo-Json -Compress
             $null = Invoke-RestMethod -Method Post -Uri $uri -ContentType "application/json" -Body $payload
-            Write-Host "[IVI DIRECT] command=$($send.Event) destination=local port=$($send.Port)"
+            Write-Host "[IVI DIRECT] destination=local port=$($send.Port) body=$payload"
         } catch {
             $failed = $true
-            Write-Host "[IVI DIRECT][ERROR] command=$($send.Event) port=$($send.Port): $($_.Exception.Message)"
+            Write-Host "[IVI DIRECT][ERROR] port=$($send.Port) body=$payload`: $($_.Exception.Message)"
         }
     }
     if ($failed) { exit 1 }
@@ -61,17 +72,17 @@ if ($Local) {
 $failed = $false
 foreach ($send in $sends) {
     $uri = "http://127.0.0.1:$($send.Port)/mock/trigger"
-    $payload = @{ event = $send.Event } | ConvertTo-Json -Compress
+    $payload = $send.Body | ConvertTo-Json -Compress
     $payloadBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
     $remoteCommand = "printf '%s' '$payloadBase64' | base64 --decode | curl --fail --silent --show-error -X POST -H 'Content-Type: application/json' --data-binary '@-' '$uri'"
 
-    Write-Host "[IVI DIRECT] command=$($send.Event) destination=$JetsonDestination port=$($send.Port)"
+    Write-Host "[IVI DIRECT] destination=$JetsonDestination port=$($send.Port) body=$payload"
     & ssh $JetsonDestination $remoteCommand
     if ($LASTEXITCODE -ne 0) {
         $failed = $true
-        Write-Host "[IVI DIRECT][ERROR] command=$($send.Event) port=$($send.Port): ssh exit code $LASTEXITCODE"
+        Write-Host "[IVI DIRECT][ERROR] port=$($send.Port) body=$payload`: ssh exit code $LASTEXITCODE"
     }
 }
 if ($failed) {
-    throw "One or more Jetson IVI Direct Trigger commands failed."
+    throw "One or more IVI Direct Trigger commands failed."
 }
