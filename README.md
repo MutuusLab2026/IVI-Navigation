@@ -8,7 +8,7 @@
 이 폴더는 IVI UI와 시나리오 화면을 **Runtime/SDK 없이 직접 Trigger로 검증**하는
 독립 버전이다. 같은 코드와 같은 `dist/`를 화면 인스턴스 여러 개로 실행하고,
 `server/trigger-dispatcher.mjs`가 Operation Web의 `a`/`b`를 각 variant 화면으로
-나눠 보낸다. 기본 배치는 기능제어 1대(3D) + A/B 8대(A 4대 2D, B 4대 초기 2D→3D)다.
+나눠 보낸다. 기본 배치는 기능제어 1대(3D) + A/B 9대(A 5대 2D, B 4대 초기 2D→3D)다.
 
 ## 경계
 
@@ -31,14 +31,14 @@ dispatcher가 이를 화면 인스턴스로 나눠 보낸다.
 | B entry | `4175` | Web의 `{"event":"b"}` → B 슬롯 전체, `offer`/`notification` → 기능제어 화면 |
 | control | `4176` | CLI용. `start`, `reset`, 개별 인스턴스 지정 |
 | 기능제어 | `4200` | `p1`, 3D. 시나리오 1 전용 |
-| A/B | `4201`~`4208` | `s01`~`s08`. 4:4면 A 4대(2D) + B 4대(초기 2D → 활성화 시 3D) |
+| A/B | `4201`~`4209` | `s01`~`s09`. 5:4면 A 5대(2D) + B 4대(초기 2D → 활성화 시 3D) |
 
 - **시나리오 1(기능제어·Kill Switch)**: `RUN.cmd`
   - dispatcher + 기능제어 1대(`p1`, 3D, `http://127.0.0.1:4200`)만 실행한다.
 - **A/B Test**: `RUN-AB.cmd`
-  - dispatcher + A/B 8대(`4201`~`4208`)를 실행한다.
+  - dispatcher + A/B 9대(`4201`~`4209`)를 실행한다.
 - **화면 보기**: 브라우저에서 `http://127.0.0.1:4176`을 연다.
-  - 실행 중인 화면만 자동으로 배치한다. 1대면 전체, A/B 8대면 4×2.
+  - 실행 중인 화면만 자동으로 배치한다. 1대면 전체, A/B 9대면 3×3.
   - 별도 wall 명령은 없다. `RUN.cmd`/`RUN-AB.cmd` 실행 후 4176을 열면 된다.
 - `RUN-PC.cmd single|ab`는 기존 호환용이다.
 - 기존 `RUN-SINGLE.cmd`, `RUN-A-PC.cmd`, `RUN-B-PC.cmd`는 `RUN.cmd`/`RUN-AB.cmd`로 대체됐다.
@@ -55,25 +55,28 @@ dispatcher가 이를 화면 인스턴스로 나눠 보낸다.
 ```
 
 - `primary`는 기능제어 화면이다. `slots`와 분리되어 A/B 그룹에 포함되지 않는다.
-- `slots`의 순서가 `s01`~`s08`과 포트(`basePort + index`)를 정한다.
+- `slots`의 순서가 `s01`~`s09`과 포트(`basePort + index`)를 정한다.
 - **A/B 화면은 모두 2D로 시작한다.** `start`를 받을 때 `a` 슬롯은 2D로 주행을 시작하고,
   `b` 슬롯은 3D로 전환한 뒤 주행을 시작한다.
 - `reset`은 A/B 화면을 다시 2D 초기 화면으로 돌린다.
-- 4:4면 `4201`~`4204`가 A(2D), `4205`~`4208`이 B(2D→3D)다.
-- 6:4로 바꾸려면 `slots`를 6개 `a` + 4개 `b`로 수정한다. Web 요청은 그대로다.
-- **비율의 기준은 `slots`다.** Web은 현재 `a`/`b` 이벤트만 보내고 비율을 보내지 않는다.
-  Unleash 정책 비율과 화면 슬롯 비율을 맞추려면 `slots`를 같이 수정한다. Web 비율을
-  자동으로 받으려면 별도 Web 어댑터 변경이 필요하다.
+- 5:4면 A는 `4201`~`4205`(2D), B는 `4206`~`4209`(2D→3D)다. A가 넘패드 7,8,9,4,5를 먼저 채우고 B가 6,1,2,3을 채운다.
+- 다른 비율로 바꾸려면 `slots`를 그 비율에 맞게 수정한다. Web 요청은 그대로다.
+- **비율의 기준은 `slots`(기본 5:4)이지만, Web A/B 활성화는 `ab` 비율을 보낸다.**
+  Web은 dispatcher 제어 포트(`4176`)로 `{"event":"ab","ratio":{"a":70,"b":30}}`를
+  보내고, dispatcher가 9대에 A/B를 배정한 뒤 `start` + `view`를 동시에 보낸다.
+  이미 주행 중이면 먼저 `reset`한 뒤 새 비율로 다시 출발한다.
+  구버전 Web/IVI 호환을 위해 `a`/`b` entry 방식도 fallback으로 남아 있다.
+  Unleash 정책 비율을 쓰려면 Web이 정책의 `variants[].weight`를 ratio로 보내면 된다.
 - `screen.host`는 dispatcher가 화면 서버에 접속하는 주소다. 기본 `127.0.0.1`(같은 PC)이며,
   화면을 다른 PC에 두면 그 IP로 바꾼다. `screen.bindHost`는 화면 서버가 여는 주소(기본
   `0.0.0.0`)다.
-- 화면 서버는 `IVI_INSTANCE`(`p1`, `s01`~`s08`)로 자기 인스턴스를 읽는다.
+- 화면 서버는 `IVI_INSTANCE`(`p1`, `s01`~`s09`)로 자기 인스턴스를 읽는다.
 - 같은 `dist/`를 공유하므로 빌드는 한 번만 한다. 소스·`config/`·`.env.local`을 바꾸면
   `npm.cmd run build`를 다시 실행한다.
-- 8대를 띄우려면 production build(`dist/`)가 필요하다. 없으면 `RUN-AB.cmd`가 안내한다.
+- 9대를 띄우려면 production build(`dist/`)가 필요하다. 없으면 `RUN-AB.cmd`가 안내한다.
 - `IVI_MOCK_HOST` 기본값은 `0.0.0.0`이라 같은 네트워크의 브라우저에서 화면에 접근할 수
   있다. 처음 실행 때 Windows 방화벽이 Node.js 네트워크 허용을 물으면 허용한다.
-- `4173`(Vite preview)과 `4180`(Dashboard)은 피해서 `4200`~`4208`을 쓴다.
+- `4173`(Vite preview)과 `4180`(Dashboard)은 피해서 `4200`~`4209`을 쓴다.
 
 ```powershell
 # delivery ZIP에서 production build를 다시 만들 때
@@ -87,7 +90,7 @@ npm.cmd run build
 
 ```powershell
 .\TRIGGER.cmd start        # 시나리오 1: 기능제어 화면(p1) 주행 시작
-.\TRIGGER.cmd start-ab     # 시나리오 2: A/B 8대 동시 주행 시작
+.\TRIGGER.cmd start-ab     # 시나리오 2: A/B 9대 동시 주행 시작
 .\TRIGGER.cmd offer        # 기능제어 화면(p1)에 체험권 제안
 .\TRIGGER.cmd reset        # 전체 초기화
 .\TRIGGER.cmd notification # 시나리오 1 알림
@@ -113,9 +116,9 @@ notification | destination | kill | report | distance-alert | icjc
 ```
 
 - `start`는 기능제어 화면(`p1`)을 주행 상태로 시작한다. 체험권 제안은 `offer`다.
-- `start-ab`는 A/B 8대를 동시에 시작한다. Web의 `a`/`b`와 같은 경로를 사용한다.
+- `start-ab`는 A/B 9대를 동시에 시작한다. Web의 `a`/`b`와 같은 경로를 사용한다.
 - 화면 서버는 `a`/`b`를 받지 않는다. dispatcher가 `a`/`b`를 `start`로 변환해 보낸다.
-- A/B 화면은 `start-ab` 전까지 2D다. A 4대는 2D로 주행하고, B 4대는 3D로 전환한 뒤
+- A/B 화면은 `start-ab` 전까지 2D다. A 5대는 2D로 주행하고, B 4대는 3D로 전환한 뒤
   주행한다. `reset`은 다시 2D 초기 화면으로 돌린다.
 - 공통 이벤트의 기본 대상:
   - `reset`: 전체 (연결되지 않은 화면은 건너뜀)
@@ -126,7 +129,7 @@ notification | destination | kill | report | distance-alert | icjc
 
 ## 시연 운영 순서
 
-기능제어·Kill Switch는 1대, A/B Test는 8대를 쓴다.
+기능제어·Kill Switch는 1대, A/B Test는 9대를 쓴다.
 
 1. **기능제어·Kill Switch(시나리오 1)**: `RUN.cmd`를 실행한다. dispatcher와
    기능제어 화면(`p1`, 3D, `http://127.0.0.1:4200`)만 뜬다. 브라우저에서
@@ -134,10 +137,10 @@ notification | destination | kill | report | distance-alert | icjc
 2. **시나리오 1 종료 후**: `.\TRIGGER.cmd reset`으로 초기화한다. `p1`이 `report`·
    `driving`·알림 상태이면 다음 `start`/`b`가 `409`로 거부된다.
 3. **A/B Test**: `RUN.cmd`를 종료하고 `RUN-AB.cmd`를 실행한다. dispatcher와
-   A/B 8대가 뜬다. 브라우저에서 `http://127.0.0.1:4176`을 열면 4×2로 한 화면에 보인다.
+   A/B 9대가 뜬다. 브라우저에서 `http://127.0.0.1:4176`을 열면 3×3로 한 화면에 보인다.
 4. **A/B Test 시작**: Web에서 정책을 활성화하면 Web은 지금처럼 `a`를 `4174`, `b`를
-   `4175`로 보낸다. dispatcher가 `a`를 A 4대(2D 주행), `b`를 B 4대(3D 전환 후 주행)에
-   전달한다. 활성화 전에는 8대 모두 2D 초기 화면이다. 화면은 `http://127.0.0.1:4176`에서
+   `4175`로 보낸다. dispatcher가 `a`를 A 5대(2D 주행), `b`를 B 4대(3D 전환 후 주행)에
+   전달한다. 활성화 전에는 9대 모두 2D 초기 화면이다. 화면은 `http://127.0.0.1:4176`에서
    한 창에 자동 정렬해 볼 수 있다.
 
 단일 화면만 띄운 상태에서 공통 이벤트를 보낼 때는 `.\TRIGGER.cmd <event> p1`처럼
@@ -215,7 +218,7 @@ Content-Type: application/json
 ```
 
 두 요청은 동시에 보내는 것이 좋다. B entry의 `offer`/`notification`은 기능제어 화면
-(`p1`, `4200`)로, `b`는 A/B B 그룹(`4205`~`4208`)으로 간다. `p1`은 A/B B 그룹에
+(`p1`, `4200`)로, `b`는 A/B B 그룹(`4206`~`4209`)으로 간다. `p1`은 A/B B 그룹에
 포함되지 않는다.
 
 ```ts
@@ -253,7 +256,7 @@ for (const result of results) {
   A/B 화면은 `start` 전까지 2D이고, `b`를 받은 B 화면은 3D로 전환한 뒤 주행한다.
 - 지원하지 않는 이벤트(예전 `ab` 포함): `400`.
 - dispatcher의 `/mock/trigger`, `/health`, `/topology`, `/wall`은 CORS를 허용한다.
-- dispatcher의 `GET /health`는 기능제어 1대와 A/B 8대의 상태를 합쳐서 보여 준다.
+- dispatcher의 `GET /health`는 기능제어 1대와 A/B 9대의 상태를 합쳐서 보여 준다.
 - 각 화면의 `GET /runtime-config`는 `instance`, `variant`, `view`, `port`,
   `acceptedEvent`를 반환한다.
 
@@ -261,7 +264,7 @@ for (const result of results) {
 
 시나리오 1은 `start`, 시나리오 2는 `start-ab`를 쓴다.
 `distance-alert`, `icjc`, `destination`, `kill`, `report`는 현재 `default`가 아닌
-화면에만 전달되므로, A/B 중에는 8대 모두, 시나리오 1에서는 기능제어 화면(`p1`) 1대만
+화면에만 전달되므로, A/B 중에는 9대 모두, 시나리오 1에서는 기능제어 화면(`p1`) 1대만
 받는다. 상태가 맞지 않는 화면은 결과에 `409`로 표시된다.
 
 ```powershell
@@ -275,16 +278,16 @@ A/B 실행(`RUN-AB.cmd`)에서는 RC SSE를 끈다.
 
 ## A/B 화면
 
-- 기본 배치는 A 4대(2D 내비게이션) + B 4대(초기 2D → A/B 활성화 시 3D 주행)다.
+- 기본 배치는 A 5대(2D 내비게이션) + B 4대(초기 2D → A/B 활성화 시 3D 주행)다.
   각 화면은 독립된 서버 프로세스에서 실행되며, 같은 시나리오 상태와 주행 시간표를 따른다.
-- 기능제어 화면(`p1`, 3D, `4200`)은 A/B 8대와 분리되어 있다. 시나리오 1에서만 사용한다.
+- 기능제어 화면(`p1`, 3D, `4200`)은 A/B 9대와 분리되어 있다. 시나리오 1에서만 사용한다.
 - A와 B의 상태를 맞추려면 공통 이벤트를 dispatcher로 보낸다. `reset`은 실행 중인
   화면을 모두 2D 초기 화면으로 돌린다.
 - A의 2D 지도 설정: `config/drive-3d.json`의 `map2d`(축척, 카메라 높이, 경로선 색·폭,
   퍽 크기·색, 블록·건물 생성 값). 건물 배치는 고정 Seed로 만든 가상 배치다.
 - 정상 3D 가상 도로는 Google 지도/API Key/인터넷 없이 동작한다. 다만 화면 아래의
   Google 지도 레이어는 키가 있으면 로드되므로, 키의 웹사이트 제한에 화면 포트
-  (`http://127.0.0.1:4200`~`4208`)를 추가해야 할 수 있다. 3D가 실패해 Google 지도
+  (`http://127.0.0.1:4200`~`4209`)를 추가해야 할 수 있다. 3D가 실패해 Google 지도
   폴백을 실제로 사용할 때만 필요하다.
 
 ### 화면 보기 (4176)
@@ -294,7 +297,10 @@ A/B 실행(`RUN-AB.cmd`)에서는 RC SSE를 끈다.
 
 - 실행 중인 화면만 자동으로 배치한다.
   - 시나리오 1: `p1` 1대 전체 화면
-  - A/B: `s01`~`s08` 4×2 전체
+  - A/B: `s01`~`s09` 3×3 전체
+- wall은 각 iframe을 `?wall=1`로 열어 **표시 칸 크기(640×360 등)에 맞춰 렌더링**하고
+  30fps로 제한한다. 전체 화면 `p1`은 기존 화질/60fps를 유지한다.
+- 9개 iframe이 모두 load된 뒤 wall을 한 번에 표시한다(로딩 게이트).
 - 별도 wall 명령은 없다. 4176은 dispatcher가 제공하는 보기 페이지다.
 - 4176은 CLI 제어 포트도 겸한다. `TRIGGER.cmd`는 내부적으로 4176으로 보낸다.
 - 브라우저 헤더를 없애려면 Edge/Chrome에서 `F11` 또는 kiosk 모드로 열면 된다.

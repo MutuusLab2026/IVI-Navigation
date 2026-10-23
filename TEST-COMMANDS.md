@@ -23,14 +23,14 @@ dispatcher(`4174`/`4175`/`4176`)와 기능제어 화면(`p1`, 3D, `http://127.0.
 
 브라우저에서 `http://127.0.0.1:4176`을 열면 `p1` 1대가 전체 화면으로 보인다.
 
-### A/B — 8대
+### A/B — 9대
 
 ```powershell
 .\RUN-AB.cmd
 ```
 
-dispatcher와 `s01`~`s08`이 실행된다. 기본 배치는 A 4대(`4201`~`4204`),
-B 4대(`4205`~`4208`)다. **모두 2D로 시작한다.**
+dispatcher와 `s01`~`s09`이 실행된다. 기본 배치는 A 5대(`4201`~`4205`),
+B 4대(`4206`~`4209`)다. **모두 2D로 시작한다.**
 
 ```text
 [IVI] s01 a/2d->2d http://127.0.0.1:4201 started
@@ -41,14 +41,14 @@ B 4대(`4205`~`4208`)다. **모두 2D로 시작한다.**
 ```
 
 브라우저에서 `http://127.0.0.1:4176`을 열면 실행 중인 화면만 자동으로 배치된다.
-A/B 8대는 4×2 전체다.
+A/B 9대는 3×3 전체다.
 `dist/`가 없으면 `npm.cmd run build`를 먼저 실행한다.
 
 ### Trigger
 
 ```powershell
 .\TRIGGER.cmd start          # 시나리오 1: 기능제어 화면(p1) 주행 시작
-.\TRIGGER.cmd start-ab       # 시나리오 2: A/B 8대 동시 주행 시작
+.\TRIGGER.cmd start-ab       # 시나리오 2: A/B 9대 동시 주행 시작
 .\TRIGGER.cmd offer          # 기능제어 화면(p1)에 체험권 제안
 .\TRIGGER.cmd reset          # 전체 초기화 (미실행 화면은 건너뜀)
 ```
@@ -67,7 +67,7 @@ Web entry(`4174`/`4175`)는 Web이 직접 호출한다. CLI에서는 `start-ab`�
 ### 상태 확인
 
 ```powershell
-# dispatcher가 합친 기능제어 1대 + A/B 8대 상태
+# dispatcher가 합친 기능제어 1대 + A/B 9대 상태
 curl.exe http://127.0.0.1:4176/health
 
 # 화면 한 대의 설정과 상태
@@ -100,11 +100,26 @@ Content-Type: application/json
 {"event":"b"}
 ```
 
-- 성공: `200`, `delivered=4`, `failed=0`.
+- 성공: `200`, `delivered=5`(A), `delivered=4`(B), `failed=0`.
 - A entry에 `b`, B entry에 `a`를 보내면 `409`.
 - 일부 화면이 꺼져 있으면 `502`와 `results`에 실패 화면이 온다.
 - `offer`/`notification`은 B entry(`4175`)로 보내면 기능제어 화면(`p1`, `4200`)에 전달된다.
-- `b`는 A/B B 그룹(`4205`~`4208`)에만 전달되고, `p1`은 포함되지 않는다.
+
+### 동적 A/B 비율 — 제어 포트 4176
+
+```http
+POST http://<IVI PC IP>:4176/mock/trigger
+Content-Type: application/json
+
+{"event":"ab","ratio":{"a":70,"b":30}}
+```
+
+- dispatcher가 9대에 A 6대 / B 3대를 배정한다.
+- A는 2D, B는 3D로 **동시에** 출발한다.
+- 이미 주행 중이면 먼저 9대를 reset한 뒤 새 비율로 다시 출발한다.
+- `ratio`는 퍼센트이며 합이 100이어야 한다.
+- 50/50은 9대라 `5/4`, 70/30은 `6/3`, 0/100은 `0/9`로 배정된다.
+- `a`/`b` entry는 구버전/fallback 경로다.
 
 ### 시나리오 1 → A/B 전환
 
@@ -112,8 +127,9 @@ Content-Type: application/json
 2. `.\TRIGGER.cmd reset`으로 기능제어 화면(`p1`)을 초기화한다.
 3. `RUN.cmd`를 `Ctrl+C`로 종료한다.
 4. `RUN-AB.cmd`를 실행한다.
-5. Web에서 A/B 정책을 활성화한다. Web은 `a`→4174, `b`→4175로 보낸다.
-   dispatcher가 A 4대(2D 주행), B 4대(3D 전환 후 주행)에 전달한다.
+5. Web에서 A/B 정책을 활성화한다. Web은 `ab` + ratio를 4176으로 보낸다.
+   dispatcher가 비율에 따라 A/B를 배정하고 9대를 동시에 출발시킨다.
+   (구버전은 `a`→4174, `b`→4175 fallback)
 
 `RUN.cmd`에서는 A 그룹이 없으므로 `a`를 보내면 `502`다. 공통 이벤트는
 `p1`에만 보낸다.
@@ -135,7 +151,7 @@ cd /home/user/ivi-app-mock
 # 시나리오 1: dispatcher + 기능제어 화면
 node scripts/run-topology.mjs single
 
-# A/B: dispatcher + 8대
+# A/B: dispatcher + 9대
 node scripts/run-topology.mjs ab
 ```
 
@@ -162,12 +178,12 @@ IVI_INSTANCE=p1 IVI_MOCK_PORT=4200 IVI_INITIAL_VIEW=3d node server/mock-server.m
 ```
 
 Operation Web은 `<Jetson IP>:4174`에 `{"event":"a"}`, `<Jetson IP>:4175`에
-`{"event":"b"}`를 보낸다. dispatcher가 A/B 8대에 나눠 보낸다.
+`{"event":"b"}`를 보낸다. dispatcher가 A/B 9대에 나눠 보낸다.
 
 ### Jetson 디스플레이에 Kiosk 실행
 
 Kiosk는 `IVI_INSTANCE`로 해당 화면의 포트를 `config/topology.json`에서 찾는다.
-8대를 각 디스플레이에 띄울 때는 디스플레이마다 인스턴스 ID를 다르게 준다.
+9대를 각 디스플레이에 띄울 때는 디스플레이마다 인스턴스 ID를 다르게 준다.
 
 ```bash
 # 기능제어 화면 (p1, 3D)
@@ -243,7 +259,7 @@ RUN → 4176 화면 → reset → offer → 1회 체험하기 Touch
 → report는 목적지 화면 복귀 후 필요할 때 직접 Trigger로 실행
 
 → reset → RUN-AB → 4201~4208 화면(모두 2D) → Web A/B 활성화
-  (A 4대는 2D 주행, B 4대는 3D 전환 후 주행)
+  (A 5대는 2D 주행, B 4대는 3D 전환 후 주행)
 ```
 
 이 버전은 Vehicle Runtime, OpenFeature, Unleash SDK 및 Policy Mock을 실행하거나

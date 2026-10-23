@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 // 화면 배치의 단일 기준.
 // - primary: 시나리오 1의 기능제어 화면(3D). slots와 별도로 둘 수 있다.
-// - slots: A/B 테스트 화면. 순서가 s01..s08과 포트(basePort + index)를 정한다.
+// - slots: A/B 테스트 화면. 순서가 s01..s09과 포트(basePort + index)를 정한다.
 // - A/B 화면은 모두 2D로 시작하고, start 이벤트를 받을 때 슬롯의 variant에 따라
 //   2D(A) 또는 3D(B)로 전환한다.
 export const DEFAULT_TOPOLOGY_PATH = fileURLToPath(

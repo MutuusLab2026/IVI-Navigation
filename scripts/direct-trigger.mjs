@@ -35,7 +35,7 @@ const primaryId = topology.primary.id;
 const usage = `usage: npm.cmd --silent run trigger -- <command>
 
   start       시나리오 1 기능제어 주행 시작
-  start-ab    시나리오 2 A/B 8대 주행 시작
+  start-ab    시나리오 2 A/B 9대 주행 시작
   offer       p1 체험권 제안
   reset       전체 초기화
   notification | kill | report | destination | distance-alert | icjc
@@ -60,7 +60,7 @@ if (command === "start") {
   // 시나리오 1: 기능제어 화면(p1)만 주행 시작
   sends.push({ port: ports.control, body: { event: "driving", instance: primaryId } });
 } else if (command === "start-ab") {
-  // 시나리오 2: Web과 같은 a/b entry로 A/B 8대를 동시에 시작
+  // 시나리오 2: Web과 같은 a/b entry로 A/B 9대를 동시에 시작
   sends.push({ port: ports.a, body: { event: "a" } });
   sends.push({ port: ports.b, body: { event: "b" } });
 } else {
