@@ -58,6 +58,8 @@ import {
 } from "./drive3dModel";
 import { cardGlowFor, dangerBreath } from "./beginnerCare3d";
 import { createLeadCarCue, type LeadCueSceneFrame } from "./leadCarCue";
+import { createIcJcCue } from "./icjcCue";
+import type { IcJcStage } from "./IcJcGuidance";
 import { createAttributionControl } from "./GoogleMapLayer";
 import { buildCity2d } from "./map2dCity";
 import {
@@ -118,6 +120,9 @@ export type BeginnerCareRefs = {
   fx: RefObject<HTMLDivElement | null>;
   cardGlow: RefObject<HTMLDivElement | null>;
   card: RefObject<HTMLDivElement | null>;
+  // IC/JC guidance stage while it is shown (null otherwise): drives the B
+  // road cue (target lane + chevrons, icjcCue.ts).
+  icjcStage: MutableRefObject<IcJcStage | null>;
 };
 
 // "loading": the 3D area shows a plain map-coloured background (the 2D map is
@@ -560,8 +565,10 @@ export default function Drive3DLayer({
         { src: trafficAngledSrc, image: iconAngled },
         { src: trafficAngledMirroredSrc, image: iconAngledMirrored },
       ]);
+      const icjcCue = is2d ? null : createIcJcCue(scene);
       disposeCare = () => {
         leadCue?.dispose();
+        icjcCue?.dispose();
       };
       const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
@@ -718,25 +725,33 @@ export default function Drive3DLayer({
       // then the car sprites. `m` maps the frame of `anchor` to clip space.
       const drawFrame = (m: Matrix4, anchor: LatLng, ownCamera: PerspectiveCamera | null) => {
         if (!renderer) return;
+        // Route ahead of the car. Once the IC/JC guidance is shown, it follows
+        // the planned lane change and exit instead of the current lane, so it
+        // already points to the right lane and the ramp.
+        const guidanceShown =
+          scenarioNow >= drive3d.guidance.icjcApproachSeconds || icjcShownAt !== null;
+        const plannedStart = laneChangeStart ?? (!guidanceShown || !drive3d.laneChange.enabled
+          ? null
+          : icjcShownAt !== null
+            ? Math.min(drive3d.laneChange.startScenarioSeconds, icjcShownAt + drive3d.laneChange.afterGuidanceSeconds)
+            : drive3d.laneChange.startScenarioSeconds);
+        const plannedLateral = (d: number) => {
+          if (plannedStart === null) return egoLateralMeters(d, egoLane, takeExit);
+          const lane = egoLaneAt(secondsAtDistance(d), plannedStart);
+          return egoLateralMeters(d, lane, true);
+        };
         if (is2d || laneHighlight.enabled) {
-          // Route highlight ahead of the car. Once the IC/JC guidance is shown,
-          // it follows the planned lane change and exit instead of the current
-          // lane, so it already points to the right lane and the ramp.
-          const guidanceShown =
-            scenarioNow >= drive3d.guidance.icjcApproachSeconds || icjcShownAt !== null;
-          const plannedStart = laneChangeStart ?? (!guidanceShown || !drive3d.laneChange.enabled
-            ? null
-            : icjcShownAt !== null
-              ? Math.min(drive3d.laneChange.startScenarioSeconds, icjcShownAt + drive3d.laneChange.afterGuidanceSeconds)
-              : drive3d.laneChange.startScenarioSeconds);
-          ribbon.update(egoDistance + (is2d ? 0 : 3), (d) => {
-            if (plannedStart === null) return egoLateralMeters(d, egoLane, takeExit);
-            const lane = egoLaneAt(secondsAtDistance(d), plannedStart);
-            return egoLateralMeters(d, lane, true);
-          }, anchor);
+          ribbon.update(egoDistance + (is2d ? 0 : 3), plannedLateral, anchor);
         }
         // B scene parts (road meshes) before rendering.
         const careOn = beginnerCareRef.current && !is2d;
+        icjcCue?.updateScene(careOn ? careRefsRef.current?.icjcStage.current ?? null : null, {
+          dt: frameDt,
+          clock,
+          egoDistance,
+          anchor,
+          lateralAt: plannedLateral,
+        });
         if (leadCue) {
           cueFrame.stage = careOn ? careStage : null;
           cueFrame.dt = frameDt;
