@@ -152,7 +152,7 @@ notification | destination | kill | report | distance-alert | icjc
 
 ```text
 reset → offer → 수락 Touch → 적용 중(2초) → 완료 확인 Touch → (활성화 화면에서) driving
-→ 8초 전방 안전거리 카드(주의 → 11초 위험 → 주의 → 정상, 12초 표시) → 23.5초 IC·JC 안내
+→ 8초 전방 안전거리 카드(주의 → 약 11초 위험 → 17.5초 주의 → 20초 정상, 14초 표시·22초 종료) → 23.5초 IC·JC 안내
 → 25.5초 우측 차로 이동 → 약 32.5초 진출로 진입
 → 진출로를 따라 계속 직진 → notification(Web Kill 후 RC카가 자동 전송, 또는 Trigger)
 → 3초 뒤 서서히 정차(3D 유지) → 정차 2초 뒤 자동 kill → Safe Default 표시
@@ -160,7 +160,9 @@ reset → offer → 수락 Touch → 적용 중(2초) → 완료 확인 Touch �
 → `report`는 필요할 때 직접 Trigger로 실행
 ```
 
-- `distance-alert`와 `icjc`는 각각 10초 표시 후 주행 화면으로 복귀한다.
+- `distance-alert`는 14초(`scenario-timing.json` `followingDistanceDisplayMs`), `icjc`는 11.8초
+  (`icjcDisplayMs`) 표시 후 주행 화면으로 복귀한다. 거리 알림 표시 시간은 8초 시작 + 표시 시간이
+  23.5초 IC·JC 안내 전에 끝나야 하므로 최대 약 15초다.
 - 진출로를 빠져나간 뒤(약 620 m부터) 도로가 2차로로 넓어지고 오른쪽에 갓길이 생기며,
   주변 차량은 진출 직후 사라진다.
 - 기능 이상 알림은 RC카(Jetson)가 보내거나 `notification` Trigger로 호출한다. 알림이
@@ -289,6 +291,39 @@ A/B 실행(`RUN-AB.cmd`)에서는 RC SSE를 끈다.
   Google 지도 레이어는 키가 있으면 로드되므로, 키의 웹사이트 제한에 화면 포트
   (`http://127.0.0.1:4200`~`4209`)를 추가해야 할 수 있다. 3D가 실패해 Google 지도
   폴백을 실제로 사용할 때만 필요하다.
+
+### B 전방 안전거리 카드·화면 효과 (2026-10-26, Beginner Care)
+
+- 적용 대상: `/runtime-config`의 `instance`가 `s01`~`s09`이고 현재 뷰가 3D인 화면(B).
+  판정식은 `App.tsx`의 `/^s\d+$/.test(instance) && currentView === "3d"`다.
+  A(2D)와 `p1`(기능제어 3D)은 기존 카드와 화면 그대로다. 단계 판정(13/20 m),
+  14초 타임라인, 거리 곡선(`alertGapMeters`, 3D 앞차의 목표)은 A/B/p1 공통이다.
+- 거리 곡선(v6.3, `app/FollowingDistanceDanger.tsx` `ALERT_CURVE`): 카드 등장 후 초 기준으로
+  0~5.4초 19.5→9 m 접근(3.1초에 13 m 통과 = 위험), 5.4~6.9초 9→8.4 m, 6.9~13.4초 8.4→21.5 m
+  후퇴(9.5초 13 m = 주의, 12초 20 m = 정상), 이후 21.5 m 유지(정상 약 2초) → 14초 퇴장.
+  구간마다 코사인 이징(양 끝 속도 0)이라 곡선 최대 변화율 약 3.2 m/s, 가속도 약 1.8 m/s²로
+  앞차 한계(`leadCar.maxRelativeSpeedMs` 4.5, `maxAccelerationMs2` 2.4) 안이다. 숫자는 floor로
+  단계와 모순되지 않는다. 카드와 3D 띠 색은 곡선 단계를 쓴다(카드가 앞차 실제 위치를 읽던 v6.2는 철회).
+- 앞차 추종(v6.3, `drive3dModel.ts` `leadCarTargetRel`): 알림 전 접근과 알림 중에는 목표에 곡선
+  변화율 / `positionGainPerSecond`를 더하는 feed-forward로 앞차 위치 제어의 약 0.9초 지연을 없앴다.
+  실측(B s06, GPU 60 fps): 곡선과 그려진 앞차 간격 차이 최대 0.05 m, 13/20 m 통과 시점 차이 0.02초.
+- B 카드(`FollowingDistanceDanger` `variant="b"`): 원본 카드 기반, 태그 대신
+  `Beginner Care Pass` 배지, 제목 42/600, 본문 28/500, 칩 42/600·높이 72(거리 범위 없음),
+  "앞차와 거리" 없음, 주의 제목 "안전 거리 주의", 폭 744(right 18 / bottom 145 고정).
+- B 화면 효과: 지도 영역 프레임 글로우 + 주변 감광(`.fd-fx`, 주의 50 % / 위험 100 % /
+  정상 0), 위험 숨쉬기 0.8 Hz 한 위상(3D 띠·프레임·카드 glow·노면 쉐브론,
+  `Drive3DLayer` 프레임 루프가 opacity를 직접 기록). p1 3D 띠는 `dangerPulseHz` 1.4 Hz 그대로.
+- 앞차 시각화(v6, L1 노면 쉐브론): 자차 앞 차로에 전진 방향 쉐브론(채움 + 테)을 5/9/13/17 m 칸에 깔고
+  **개수 = 남은 여유**로 읽게 한다. 개수 = min(단계 상한 정상 4 / 주의 3 / 위험 1, 앞차 실제 위치
+  앞에 들어가는 칸 수), 앞차 뒷범퍼를 넘는 칸은 그리지 않는다. 색은 주의 호박·위험 빨강(흰 테,
+  위험만 숨쉬기)·정상 흰색(파랑 테). 장면에 글자는 없고 거리 숫자는 카드에만 있다.
+  카드 표시 중 앞차는 단계색 없이 주변 차(0.82)보다 진한 무채색(0.60)·불투명 1.0으로 그린다.
+  쉐브론은 메시 1개(draw call 1)다. 기준선·라벨·브래킷·차체 착색·간격 구간은 v6에서 삭제했다.
+- 교체 단위: `app/leadCarCue.ts` 한 파일(`createLeadCarCue` → `updateScene` / `spriteFor` /
+  `dispose`)과 `config/drive-3d.json`의 `distanceStages.beginnerCare.leadCue`(칸 거리,
+  단계 상한, 형상, 여유 거리, 색, 페이드 시간, `leadGray`).
+- B 설정: `distanceStages.beginnerCare`(맥동 Hz·진폭, 선행차 최소 불투명도 1.0,
+  `recoveryFlash` 기본 `false`, `leadCue`). 폰트 번들은 없다(v5의 Pretendard 라벨 폰트 삭제).
 
 ### 화면 보기 (4176)
 

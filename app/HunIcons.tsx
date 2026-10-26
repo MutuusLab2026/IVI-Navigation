@@ -91,3 +91,21 @@ export function RightArrowIcon() {
     </svg>
   );
 }
+
+// Beginner Care Pass mark (B card badge): mint shield with a check. Fixed
+// colours, independent of the card stage.
+export function ShieldCheckIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 2.5l7.5 3v6c0 4.7-3.1 8.6-7.5 10-4.4-1.4-7.5-5.3-7.5-10v-6z" fill="#3dd6c0" />
+      <path
+        d="M8.2 12.2l2.6 2.6 5-5"
+        fill="none"
+        stroke="#16181a"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}

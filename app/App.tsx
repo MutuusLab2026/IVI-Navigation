@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import defaultStaticShellUrl from "../assets/implementation/layers/Default-static-shell.svg?url";
 import defaultMapOverlayUrl from "../assets/implementation/layers/Default-map-overlay.svg?url";
 import destinationDialogPanelUrl from "../assets/implementation/layers/Destination-dialog-panel.svg?url";
@@ -12,12 +12,12 @@ import guidancePreview from "../config/guidance-preview.json";
 import icjcPreview from "../config/icjc-preview.json";
 import scenarioTiming from "../config/scenario-timing.json";
 import drive3dConfig from "../config/drive-3d.json";
-import Drive3DLayer, { type Drive3DStatus } from "./Drive3DLayer";
+import Drive3DLayer, { type BeginnerCareRefs, type Drive3DStatus } from "./Drive3DLayer";
 import DrivingReport, { type DrivingReportData } from "./DrivingReport";
 import DecorativeTouchLayer, {
   type DecorativeTouchVariant,
 } from "./DecorativeTouchLayer";
-import FollowingDistanceDanger from "./FollowingDistanceDanger";
+import FollowingDistanceDanger, { type Stage as FollowingStage } from "./FollowingDistanceDanger";
 import FeatureProblemNotification from "./FeatureProblemNotification";
 import GoogleMapLayer from "./GoogleMapLayer";
 import { IcJcDoneToast, useIcJcStage } from "./IcJcGuidance";
@@ -130,9 +130,12 @@ const toBannerManeuver = (maneuver: string): BannerManeuver =>
 type AppProps = {
   // Driving map: "2d" on A screens (variant a), "3d" on B screens (variant b).
   view?: "3d" | "2d";
+  // Screen instance from /runtime-config: p1 (feature control) or s01..s09
+  // (A/B slots).
+  instance?: string;
 };
 
-export default function App({ view = "3d" }: AppProps) {
+export default function App({ view = "3d", instance = "" }: AppProps) {
   const [scenario, setScenario] = useState<ScenarioState>("default");
   const [navigationGuidance, setNavigationGuidance] =
     useState<NavigationGuidanceData>(guidancePreview);
@@ -149,6 +152,35 @@ export default function App({ view = "3d" }: AppProps) {
   useEffect(() => {
     setCurrentView(view);
   }, [view]);
+  // B (Beginner Care) screen: an A/B slot showing the 3D view. p1 (feature
+  // control, also 3D) and the 2D A screens keep the original card and no
+  // screen effects.
+  const beginnerCare = /^s\d+$/.test(instance) && currentView === "3d";
+  // Following-distance card stage, lifted for the B screen effects. The 3D
+  // frame loop reads it through the ref and writes the danger breathing.
+  const [fdStage, setFdStage] = useState<FollowingStage | null>(null);
+  const [fdTone, setFdTone] = useState<"caution" | "danger">("caution");
+  const [fdFlash, setFdFlash] = useState(0);
+  const fdStageRef = useRef<FollowingStage | null>(null);
+  const fdFxRef = useRef<HTMLDivElement>(null);
+  const fdCardGlowRef = useRef<HTMLDivElement>(null);
+  const fdCardRef = useRef<HTMLDivElement>(null);
+  const [beginnerCareRefs] = useState<BeginnerCareRefs>(() => ({
+    stage: fdStageRef,
+    fx: fdFxRef,
+    cardGlow: fdCardGlowRef,
+    card: fdCardRef,
+  }));
+  const handleFdStage = useCallback((stage: FollowingStage | null) => {
+    const previous = fdStageRef.current;
+    fdStageRef.current = stage;
+    setFdStage(stage);
+    if (stage === "caution" || stage === "danger") setFdTone(stage);
+    // Optional green flash once on recovering to normal (default off).
+    if (stage === "normal" && previous && previous !== "normal" && drive3dConfig.distanceStages.beginnerCare.recoveryFlash) {
+      setFdFlash((count) => count + 1);
+    }
+  }, []);
   const handlePlaybackStop = useCallback(
     ({
       durationSeconds,
@@ -365,6 +397,7 @@ export default function App({ view = "3d" }: AppProps) {
       <div
         className="scene-layers"
         data-guidance-mode={isDriving ? "straight-preview" : "hidden"}
+        data-fd-stage={beginnerCare ? fdStage ?? "off" : undefined}
       >
         <GoogleMapLayer
           playbackKey={playbackKey}
@@ -406,7 +439,35 @@ export default function App({ view = "3d" }: AppProps) {
             onStoppedForNotice={handleStoppedForNotice}
             layout={isPreDriveScene ? "home" : "driving"}
             view={currentView}
+            beginnerCare={beginnerCare}
+            beginnerCareRefs={beginnerCareRefs}
           />
+        )}
+
+        {/* B screen effect layer over the driving map (below the shell and
+            the guidance): frame glow + vignette. Static stage opacity in CSS;
+            during danger the 3D frame loop writes the breathing opacity. */}
+        {beginnerCare && (
+          <div
+            ref={fdFxRef}
+            className="fd-fx"
+            data-stage={
+              scenario === "following-distance-alert" &&
+              transientExitScenario !== "following-distance-alert"
+                ? fdStage ?? "off"
+                : "off"
+            }
+            data-tone={fdTone}
+            aria-hidden="true"
+          >
+            <div className="fd-fx__shade" />
+            <div className="fd-fx__frame" />
+          </div>
+        )}
+        {beginnerCare && fdFlash > 0 && (
+          <div key={fdFlash} className="fd-fx fd-fx--flash" aria-hidden="true">
+            <div className="fd-fx__frame" />
+          </div>
         )}
 
         {shellTransition.previous && (
@@ -602,6 +663,10 @@ export default function App({ view = "3d" }: AppProps) {
           <FollowingDistanceDanger
             warning={followingDistancePreview}
             exiting={transientExitScenario === "following-distance-alert"}
+            variant={beginnerCare ? "b" : "a"}
+            onStageChange={handleFdStage}
+            cardRef={fdCardRef}
+            glowRef={fdCardGlowRef}
           />
         )}
 

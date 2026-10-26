@@ -71,5 +71,5 @@ export default function Root() {
     );
   }
 
-  return <App view={runtime.config.view} />;
+  return <App view={runtime.config.view} instance={runtime.config.instance} />;
 }
