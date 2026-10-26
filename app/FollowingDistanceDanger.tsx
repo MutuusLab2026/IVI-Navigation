@@ -1,40 +1,43 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type Ref } from "react";
 import drive3d from "../config/drive-3d.json";
-import { WarningIcon } from "./HunIcons";
+import { ShieldCheckIcon, WarningIcon } from "./HunIcons";
 import scenarioTiming from "../config/scenario-timing.json";
-
-// Gap (m) in the danger part of the card, cycling every DISTANCE_STEP_MS.
-export const distanceSequence = [10, 9, 8, 9, 10, 11, 12, 11];
-export const DISTANCE_STEP_MS = 1300;
 
 // Gap to the lead car while the card is shown, by seconds since it appeared.
 // The card opens in the caution band and walks through all three stages:
 // caution (closing in) -> danger -> caution (dropping back) -> normal, then the
 // card closes. The 3D view moves the lead car along the same curve, so the
 // card number, the highlighted step and the lane colour agree.
+// Each piece is a cosine ease (zero speed at both ends), so the curve never
+// asks the lead car for more than about 3.2 m/s or 1.8 m/s^2 (its limits in
+// drive-3d.json leadCar are 4.5 m/s and 2.4 m/s^2) and the car can follow it
+// without lag; see leadCarTargetRel in drive3dModel.ts.
+//   0    .. 5.4 s  19.5 -> 9 m   closing in (caution, danger from about 3.1 s)
+//   5.4  .. 6.9 s  9 -> 8.4 m    creeping closer (danger)
+//   6.9  .. 13.4 s 8.4 -> 21.5 m dropping back (caution from 9.5 s, normal from 12 s)
+//   13.4 s ..      21.5 m        normal until the card closes (14 s display)
 export const ALERT_OPEN_GAP = 19.5; // caution, just under the normal band
-const CLOSE_IN_SECONDS = 3; // caution until the danger band (11 s in the drive)
-const DANGER_UNTIL_SECONDS = 9; // danger band 3 s .. 9 s
-const DROP_BACK_SECONDS = 1.5; // caution again while the gap opens up
-const NORMAL_GAP = 21;
+const ALERT_CURVE: Array<[seconds: number, gapMeters: number]> = [
+  [0, ALERT_OPEN_GAP],
+  [5.4, 9],
+  [6.9, 8.4],
+  [13.4, 21.5],
+];
 export function alertGapMeters(sinceSeconds: number) {
   const s = Math.max(0, sinceSeconds);
-  const ease = (t: number) => {
-    const c = Math.min(1, Math.max(0, t));
-    return c * c * (3 - 2 * c);
-  };
-  const lerp = (a: number, b: number, t: number) => a + (b - a) * ease(t);
-  if (s < CLOSE_IN_SECONDS) return lerp(ALERT_OPEN_GAP, 13.2, s / CLOSE_IN_SECONDS);
-  if (s < CLOSE_IN_SECONDS + 0.5) return lerp(13.2, distanceSequence[0], (s - CLOSE_IN_SECONDS) / 0.5);
-  if (s < DANGER_UNTIL_SECONDS) {
-    const step = Math.floor((s - CLOSE_IN_SECONDS - 0.5) * 1000 / DISTANCE_STEP_MS);
-    return distanceSequence[step % distanceSequence.length];
+  for (let i = 1; i < ALERT_CURVE.length; i++) {
+    const [t0, g0] = ALERT_CURVE[i - 1];
+    const [t1, g1] = ALERT_CURVE[i];
+    if (s < t1) return g0 + (g1 - g0) * (1 - Math.cos(Math.PI * (s - t0) / (t1 - t0))) / 2;
   }
-  const last = distanceSequence[
-    Math.floor((DANGER_UNTIL_SECONDS - CLOSE_IN_SECONDS - 0.5) * 1000 / DISTANCE_STEP_MS) % distanceSequence.length
-  ];
-  if (s < DANGER_UNTIL_SECONDS + DROP_BACK_SECONDS) return lerp(last, 19.6, (s - DANGER_UNTIL_SECONDS) / DROP_BACK_SECONDS);
-  return lerp(19.6, NORMAL_GAP, (s - DANGER_UNTIL_SECONDS - DROP_BACK_SECONDS) / 0.6);
+  return ALERT_CURVE[ALERT_CURVE.length - 1][1];
+}
+
+// Rate of change of the curve (m/s), for the lead car's feed-forward.
+export function alertGapRate(sinceSeconds: number) {
+  const h = 0.01;
+  const s = Math.max(h, sinceSeconds);
+  return (alertGapMeters(s + h) - alertGapMeters(s - h)) / (2 * h);
 }
 
 type FollowingDistanceDangerProps = {
@@ -43,9 +46,18 @@ type FollowingDistanceDangerProps = {
     distanceText: string;
   };
   exiting?: boolean;
+  // "b": the B (Beginner Care, 3D A/B slot) card. "a" (default) is the
+  // original card, used by A screens and p1.
+  variant?: "a" | "b";
+  // Current stage, for the B screen effects (null when the card unmounts).
+  onStageChange?: (stage: Stage | null) => void;
+  // B: the card (icon ring phase) and the danger glow behind it, written by
+  // the 3D frame loop.
+  cardRef?: Ref<HTMLDivElement>;
+  glowRef?: Ref<HTMLDivElement>;
 };
 
-type Stage = "normal" | "caution" | "danger";
+export type Stage = "normal" | "caution" | "danger";
 
 const { dangerBelowMeters, cautionBelowMeters } = drive3d.distanceStages;
 
@@ -68,9 +80,20 @@ const COPY: Record<Stage, { title: string; body: string }> = {
   danger: { title: "안전 거리 확보 필요", body: "안전 거리를 확보하세요." },
 };
 
+// B card copy: same bodies, the caution title is a short noun phrase like the
+// other two stages.
+const COPY_B: Record<Stage, { title: string; body: string }> = {
+  ...COPY,
+  caution: { title: "안전 거리 주의", body: COPY.caution.body },
+};
+
 export default function FollowingDistanceDanger({
   warning,
   exiting = false,
+  variant = "a",
+  onStageChange,
+  cardRef,
+  glowRef,
 }: FollowingDistanceDangerProps) {
   // Seconds since the card appeared (the card mounts when the alert starts).
   const [openedAt] = useState(() => performance.now());
@@ -87,7 +110,75 @@ export default function FollowingDistanceDanger({
   const stage = stageFor(exactGap);
   // Rounded down so the number never contradicts the stage (12.7 m is danger).
   const gap = Math.floor(exactGap);
-  const copy = COPY[stage];
+  const copy = variant === "b" ? COPY_B[stage] : COPY[stage];
+
+  // Exiting counts as no stage, so the B effects leave with the card.
+  useEffect(() => {
+    onStageChange?.(exiting ? null : stage);
+  }, [stage, exiting, onStageChange]);
+  useEffect(() => () => onStageChange?.(null), [onStageChange]);
+
+  if (variant === "b") {
+    // B card: the original card with the Beginner Care Pass badge in place of
+    // the tag, bigger type, no chip ranges and no value label. A dock wrapper
+    // carries the position and enter/exit, so the danger glow behind the card
+    // moves with it; the glow breathes from the 3D frame loop (opacity only).
+    return (
+      <div
+        className="following-distance-danger hun-layer"
+        role="status"
+        aria-live="assertive"
+        aria-label={`${warning.statusText}. ${copy.body}`}
+      >
+        <div ref={cardRef} className={`fd-card-dock${exiting ? " fd-card-dock--exit" : ""}`}>
+          <div ref={glowRef} className="fd-card-glow" aria-hidden="true" />
+          <div
+            className="hun-card hun-card--fd-care"
+            data-tone={stage === "normal" ? "info" : stage}
+            data-pulse={stage === "danger"}
+            style={
+              {
+                "--display-ms": `${scenarioTiming.followingDistanceDisplayMs}ms`,
+              } as CSSProperties
+            }
+          >
+            <div className="hun-card__head">
+              <div className="hun-card__badge">
+                <WarningIcon />
+              </div>
+              <div className="hun-card__copy">
+                <span className="fd-care">
+                  <ShieldCheckIcon />
+                  Beginner Care Pass
+                </span>
+                <strong className="hun-card__title">{copy.title}</strong>
+                <span className="hun-card__text">{copy.body}</span>
+              </div>
+              <div className="hun-card__value">
+                <span className="hun-card__value-text">{gap}m</span>
+              </div>
+            </div>
+
+            <ol className="hun-steps">
+              {STEPS.map((step) => (
+                <li
+                  key={step.id}
+                  data-step={step.id}
+                  className={`hun-step${step.id === stage ? " hun-step--active" : ""}`}
+                >
+                  <span>{step.label}</span>
+                </li>
+              ))}
+            </ol>
+
+            <div className="hun-card__timer" aria-hidden="true">
+              <i />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

@@ -124,7 +124,41 @@
       "danger": "#f0383a"
     },
     "colorRatePerSecond": 14,
-    "dangerPulseHz": 1.4
+    "dangerPulseHz": 1.4,
+    "beginnerCare": {
+      "note": "B screens only (A/B slot s01..s09 in 3D). p1 keeps dangerPulseHz above.",
+      "pulseHz": 0.8,
+      "pulseAmplitude": 0.15,
+      "riseSeconds": 0.3,
+      "recoveryFlash": false,
+      "leadMinOpacity": 1.0,
+      "leadRestoreSeconds": 0.4,
+      "leadCue": {
+        "note": "L1 road chevrons + neutral lead car (spec v6 §4.1, §4.5). Replaceable unit: app/leadCarCue.ts. Metres unless noted.",
+        "fadeSeconds": 0.3,
+        "fadeOutSeconds": 0.12,
+        "exitFadeSeconds": 0.3,
+        "staggerSeconds": 0.06,
+        "colourFadeSeconds": 0.3,
+        "chevron": {
+          "slotsMeters": [5, 9, 13, 17],
+          "maxByStage": { "normal": 4, "caution": 3, "danger": 1 },
+          "halfWidth": 1.25,
+          "apex": 1.3,
+          "thickness": 0.7,
+          "ringWidth": 0.07,
+          "onClearanceMeters": 1.0,
+          "offClearanceMeters": 0.7,
+          "z": 0.14,
+          "tone": {
+            "caution": { "fill": "#f5a524", "ring": "#ffffff", "fillOpacity": 0.95 },
+            "danger": { "fill": "#f0383a", "ring": "#ffffff", "fillOpacity": 0.95 },
+            "normal": { "fill": "#ffffff", "ring": "#3d7bf0", "fillOpacity": 0.9 }
+          }
+        },
+        "leadGray": 0.6
+      }
+    }
   },
   "leadCar": {
     "cruiseGapMeters": 24,

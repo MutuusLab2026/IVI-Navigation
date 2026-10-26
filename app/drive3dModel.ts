@@ -1,6 +1,6 @@
 import drive3d from "../config/drive-3d.json";
 import scenarioTiming from "../config/scenario-timing.json";
-import { ALERT_OPEN_GAP, alertGapMeters } from "./FollowingDistanceDanger";
+import { ALERT_OPEN_GAP, alertGapMeters, alertGapRate } from "./FollowingDistanceDanger";
 import {
   formatArrivalTime,
   formatDistance,
@@ -229,6 +229,13 @@ export function createTraffic(): TrafficCar[] {
 // `alertStartedAt` is the scenario time the alert appeared (null if it has not);
 // `alertEndedAt`/`gapAtAlertEnd` let it ease back out after the alert instead of
 // jumping.
+// Returns `gap`, the planned gap (rear bumper, the card's curve), and `rel`,
+// the target handed to stepTraffic. While closing in and during the alert the
+// target leads the plan by rate / positionGainPerSecond (feed-forward): the
+// lead car's position controller then moves at the plan's own speed instead of
+// trailing it by about 1 / positionGainPerSecond (0.9 s), so the drawn car and
+// the card cross 13 m and 20 m together. The curve stays inside the car's
+// speed and acceleration limits (see alertGapMeters).
 export function leadCarTargetRel(
   scenarioSeconds: number,
   alertActive: boolean,
@@ -236,7 +243,7 @@ export function leadCarTargetRel(
   clockSeconds: number,
   alertEndedAt: number | null = null,
   gapAtAlertEnd: number = ALERT_OPEN_GAP,
-) {
+): { rel: number; gap: number } {
   const lead = drive3d.leadCar;
   const alertStart = scenarioTiming.followingDistanceStartMs / 1000;
   const alertEnd = alertStart + scenarioTiming.followingDistanceDisplayMs / 1000;
@@ -244,16 +251,22 @@ export function leadCarTargetRel(
   const smooth = (t: number) => t * t * (3 - 2 * t);
 
   let gap: number;
+  let rate = 0;
   if (alertActive) {
-    gap = alertGapMeters(scenarioSeconds - (alertStartedAt ?? scenarioSeconds));
+    const since = scenarioSeconds - (alertStartedAt ?? scenarioSeconds);
+    gap = alertGapMeters(since);
+    rate = alertGapRate(since);
   } else if (
     alertStartedAt === null &&
     scenarioSeconds >= alertStart - lead.approachSeconds &&
     scenarioSeconds < alertEnd
   ) {
     // closing in ahead of the alert, then holding until it actually shows
-    const t = smooth(Math.min(1, (scenarioSeconds - (alertStart - lead.approachSeconds)) / lead.approachSeconds));
+    const u = (scenarioSeconds - (alertStart - lead.approachSeconds)) / lead.approachSeconds;
+    const t = smooth(Math.min(1, u));
     gap = cruise + (ALERT_OPEN_GAP - cruise) * t;
+    // rate of the smoothstep (the slow cruise wobble is left out)
+    rate = u < 1 ? (ALERT_OPEN_GAP - cruise) * 6 * u * (1 - u) / lead.approachSeconds : 0;
   } else if (alertEndedAt !== null && scenarioSeconds - alertEndedAt < lead.recoverSeconds) {
     // the alert has just gone: drop back gradually to the cruise gap
     const t = smooth((scenarioSeconds - alertEndedAt) / lead.recoverSeconds);
@@ -261,7 +274,7 @@ export function leadCarTargetRel(
   } else {
     gap = cruise;
   }
-  return gap + lead.carLengthMeters;
+  return { rel: gap + rate / lead.positionGainPerSecond + lead.carLengthMeters, gap };
 }
 
 // Ego lane over time: stays in `lanes.egoLane`, then moves to `laneChange.toLane`

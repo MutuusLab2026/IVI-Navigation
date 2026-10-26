@@ -1,5 +1,5 @@
 import { importLibrary } from "@googlemaps/js-api-loader";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import {
   AmbientLight,
   BoxGeometry,
@@ -52,9 +52,12 @@ import {
   poseAt,
   stepTraffic,
   trafficOpacity,
+  type DistanceStage,
   type GroundPose,
   type LatLng,
 } from "./drive3dModel";
+import { cardGlowFor, dangerBreath } from "./beginnerCare3d";
+import { createLeadCarCue, type LeadCueSceneFrame } from "./leadCarCue";
 import { createAttributionControl } from "./GoogleMapLayer";
 import { buildCity2d } from "./map2dCity";
 import {
@@ -100,6 +103,21 @@ type Drive3DLayerProps = {
   // map (A/B view A): city blocks, the route line and the navigation puck at
   // the centre, heading-up, no cars.
   view?: "3d" | "2d";
+  // B (Beginner Care) screen: an A/B slot showing the 3D view. Turns on the B
+  // effects below; read through a ref, so it never restarts the drive.
+  beginnerCare?: boolean;
+  // B screen elements written from the frame loop (one breathing phase).
+  beginnerCareRefs?: BeginnerCareRefs;
+};
+
+// Card stage (the source of the B effects) and the DOM the frame loop writes
+// while it is danger: the screen frame layer, the card glow and the card (for
+// the icon ring phase).
+export type BeginnerCareRefs = {
+  stage: MutableRefObject<DistanceStage | null>;
+  fx: RefObject<HTMLDivElement | null>;
+  cardGlow: RefObject<HTMLDivElement | null>;
+  card: RefObject<HTMLDivElement | null>;
 };
 
 // "loading": the 3D area shows a plain map-coloured background (the 2D map is
@@ -377,6 +395,8 @@ export default function Drive3DLayer({
   layout = "driving",
   stopRequested = false,
   view = "3d",
+  beginnerCare = false,
+  beginnerCareRefs,
 }: Drive3DLayerProps) {
   // Wall mode: each iframe is only 640×360 (or a 4K wall cell), so render at
   // the displayed cell resolution instead of the full 1920×1080 design stage.
@@ -394,6 +414,10 @@ export default function Drive3DLayer({
   icjcActiveRef.current = icjcActive;
   const stopRequestedRef = useRef(stopRequested);
   stopRequestedRef.current = stopRequested;
+  const beginnerCareRef = useRef(beginnerCare);
+  beginnerCareRef.current = beginnerCare;
+  const careRefsRef = useRef(beginnerCareRefs);
+  careRefsRef.current = beginnerCareRefs;
   const outerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
@@ -444,6 +468,7 @@ export default function Drive3DLayer({
     let overlay: google.maps.WebGLOverlayView | null = null;
     let ownRenderer: WebGLRenderer | null = null;
     const sprites: HTMLImageElement[] = [];
+    let disposeCare: (() => void) | null = null;
     const setStatus = (value: Drive3DStatus) => {
       setStatusState(value);
       onStatusRef.current?.(value);
@@ -527,6 +552,18 @@ export default function Drive3DLayer({
       const ribbon = createLaneRibbon(is2d ? "2d" : "3d");
       ribbon.mesh.visible = is2d || laneHighlight.enabled;
       scene.add(ribbon.mesh);
+      // B (Beginner Care) scene parts: always built on the 3D view, shown only
+      // while `beginnerCareRef` is on.
+      const care = drive3d.distanceStages.beginnerCare;
+      const leadCue = is2d ? null : createLeadCarCue(scene, carsEl, [
+        { src: trafficSrc, image: icon },
+        { src: trafficAngledSrc, image: iconAngled },
+        { src: trafficAngledMirroredSrc, image: iconAngledMirrored },
+      ]);
+      disposeCare = () => {
+        leadCue?.dispose();
+      };
+      const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
       let renderer: WebGLRenderer | null = null;
       // Virtual road: own renderer, the road meshes and a camera that follows
@@ -591,6 +628,17 @@ export default function Drive3DLayer({
       let alertEndedAt: number | null = null;
       let gapAtAlertEnd = 0;
       let wasAlertActive = false;
+      // B: card stage this frame, danger breathing, lead-car minimum opacity
+      // after the alert.
+      let careStage: DistanceStage | null = null;
+      let dangerStartClock: number | null = null;
+      let ringAligned = false;
+      let breath = { rise: 0, level: 1, pulse: 1 };
+      let leadAlertEndClock: number | null = null;
+      let frameDt = 0;
+      const cueFrame: LeadCueSceneFrame = {
+        stage: null, dt: 0, egoDistance: 0, egoLateral: 0, anchor: origin, leadGap: null, pulse: 1,
+      };
       // Following-distance stage colouring of the lane highlight.
       const stageColors = {
         normal: new Color(drive3d.distanceStages.colors.normal),
@@ -647,6 +695,7 @@ export default function Drive3DLayer({
         return l && r ? { px: Math.hypot(r.x - l.x, r.y - l.y), tilt: Math.atan2(r.y - l.y, r.x - l.x) } : null;
       };
       // Sprites are drawn at true scale: car width always matches the lane width.
+      // Returns the screen centre and the image size.
       const place = (el: HTMLImageElement, m: Matrix4, pose: GroundPose, opacity: number) => {
         const centre = project(m, pose.x, pose.y);
         const width = carWidthPx(m, pose);
@@ -662,7 +711,7 @@ export default function Drive3DLayer({
           `translate(${centre.x}px, ${centre.y}px) rotate(${width.tilt}rad) translate(${-imgW / 2}px, ${-imgH * vehicle.iconAnchorY}px)`;
         el.style.opacity = String(opacity);
         el.style.zIndex = String(Math.round(10000 - centre.depth * 10));
-        return centre;
+        return { centre, imgW, imgH };
       };
 
       // One rendered frame: route highlight, road (virtual) or overlay (map),
@@ -686,6 +735,19 @@ export default function Drive3DLayer({
             return egoLateralMeters(d, lane, true);
           }, anchor);
         }
+        // B scene parts (road meshes) before rendering.
+        const careOn = beginnerCareRef.current && !is2d;
+        if (leadCue) {
+          cueFrame.stage = careOn ? careStage : null;
+          cueFrame.dt = frameDt;
+          cueFrame.egoDistance = egoDistance;
+          cueFrame.egoLateral = egoLateralMeters(egoDistance, egoLane, takeExit);
+          cueFrame.anchor = anchor;
+          // Drawn (eased) lead car position, so a chevron never reaches it.
+          cueFrame.leadGap = leadCar ? leadCar.rel - drive3d.leadCar.carLengthMeters : null;
+          cueFrame.pulse = breath.pulse;
+          leadCue.updateScene(careOn, cueFrame);
+        }
         if (ownCamera) {
           renderer.render(scene, ownCamera);
         } else {
@@ -699,19 +761,34 @@ export default function Drive3DLayer({
         const egoScreen = place(ego, m, egoPose, 1);
         ego.style.zIndex = "10000";
         framing.carPx = carWidthPx(m, egoPose)?.px ?? 0;
-        if (egoScreen) framing.egoYError = (stage.egoScreenY * stage.height - egoScreen.y) / stage.height;
+        if (egoScreen) framing.egoYError = (stage.egoScreenY * stage.height - egoScreen.centre.y) / stage.height;
 
         const egoLateral = egoLateralMeters(egoDistance, egoLane, takeExit);
+        // B: the lead car stays visible (at least `leadMinOpacity`) while the
+        // alert is shown, easing back after it. Visual only: the lane colour
+        // and the stage still use trafficOpacity (leadInLane in the tick).
+        const leadFloor = !careOn
+          ? 0
+          : alertActiveRef.current
+            ? care.leadMinOpacity
+            : leadAlertEndClock === null
+              ? 0
+              : care.leadMinOpacity * Math.max(0, 1 - (clock - leadAlertEndClock) / care.leadRestoreSeconds);
         for (const { car, el } of traffic) {
           const distance = egoDistance + car.rel;
           const visible = drive3d.traffic.enabled && distance >= 0;
           // Traffic, including the lead car, only appears when close.
-          const opacity = trafficOpacity(car.rel) * trafficVisibilityAfterExit(egoDistance, takeExit);
+          let opacity = trafficOpacity(car.rel) * trafficVisibilityAfterExit(egoDistance, takeExit);
+          if (car.lead) opacity = Math.max(opacity, leadFloor);
           const pose = poseAt(distance, car.lane, anchor);
+          // `dataset.src` keeps the grey sprite (it decides the side view);
+          // the B lead car may show a darker neutral copy of it.
           const src = spriteFor(laneLateralMeters(distance, car.lane) - egoLateral, el.dataset.src);
-          if (el.dataset.src !== src) {
-            el.src = src;
-            el.dataset.src = src;
+          if (el.dataset.src !== src) el.dataset.src = src;
+          const shown = car.lead && leadCue ? leadCue.spriteFor(src, cueFrame.stage) : src;
+          if (el.dataset.shown !== shown) {
+            el.src = shown;
+            el.dataset.shown = shown;
           }
           place(el, m, pose, visible ? opacity : 0);
         }
@@ -772,6 +849,7 @@ export default function Drive3DLayer({
         const dt = running ? Math.min(0.1, (now - last) / 1000) : 0;
         last = now;
         clock += dt;
+        frameDt = dt;
         const scenarioSeconds = running
           ? Math.min(endSeconds, playbackStartMs / 1000 + (now - runStartedAt! - pausedTotal) / 1000)
           : frozenSeconds;
@@ -822,7 +900,9 @@ export default function Drive3DLayer({
           cb.onPlaybackStop?.({ durationSeconds: scenarioSeconds, distanceMeters: egoDistance });
         }
         if (alertActiveRef.current && alertStartedAt === null) alertStartedAt = scenarioSeconds;
+        if (alertActiveRef.current) leadAlertEndClock = null;
         if (wasAlertActive && !alertActiveRef.current) {
+          leadAlertEndClock = clock;
           alertEndedAt = scenarioSeconds;
           gapAtAlertEnd = leadCar ? leadCar.rel - drive3d.leadCar.carLengthMeters : 0;
         }
@@ -840,8 +920,10 @@ export default function Drive3DLayer({
         egoLane = egoLaneAt(scenarioSeconds, laneChangeStart);
         const changing = drive3d.laneChange.enabled &&
           scenarioSeconds >= drive3d.laneChange.startScenarioSeconds - 4;
-        const leadTargetRel = leadPulledAhead +
+        const leadPlan =
           leadCarTargetRel(scenarioSeconds, alertActiveRef.current, alertStartedAt, clock, alertEndedAt, gapAtAlertEnd);
+        const leadTargetRel = leadPulledAhead + leadPlan.rel;
+        const leadPlannedGap = leadPulledAhead + leadPlan.gap;
         stepTraffic(
           cars,
           dt,
@@ -856,11 +938,46 @@ export default function Drive3DLayer({
         const leadInLane = leadCar !== null && !takeExit &&
           Math.abs(egoLane - leadCar.lane) < 0.5 && trafficOpacity(leadCar.rel) > 0.01;
         // The stage follows the scripted gap (the same curve as the following-
-        // distance card), not the lead car's eased position, which trails it by
-        // about half a second; so the lane colour and the card change together.
-        const stageNow = distanceStageFor(
-          leadInLane ? leadTargetRel - drive3d.leadCar.carLengthMeters : null,
-        );
+        // distance card) rather than the lead car's drawn position, so the lane
+        // colour and the card change together (the car tracks the curve
+        // closely, see leadCarTargetRel).
+        const stageNow = distanceStageFor(leadInLane ? leadPlannedGap : null);
+        // B (Beginner Care): the card stage drives the effects. While it is
+        // danger, one breathing phase is computed here and written to every
+        // danger effect (ribbon, screen frame, card glow, road chevron).
+        const careOn = beginnerCareRef.current && !is2d;
+        const careRefs = careRefsRef.current;
+        careStage = careOn ? careRefs?.stage.current ?? null : null;
+        if (careStage === "danger") {
+          if (dangerStartClock === null) {
+            dangerStartClock = clock;
+            ringAligned = false;
+          }
+          const u = clock - dangerStartClock;
+          breath = dangerBreath(u, reducedMotion);
+          const fx = careRefs?.fx.current;
+          const glow = careRefs?.cardGlow.current;
+          if (fx) fx.style.opacity = String(breath.level * breath.pulse);
+          if (glow) glow.style.opacity = String(cardGlowFor(breath.pulse) * breath.rise);
+          // Icon ring restarts at the first breath peak, so both share a phase.
+          if (!ringAligned && u >= care.riseSeconds) {
+            ringAligned = true;
+            for (const animation of careRefs?.card.current?.getAnimations({ subtree: true }) ?? []) {
+              if (animation instanceof CSSAnimation && animation.animationName === "hun-card-ring") {
+                animation.currentTime = 0;
+              }
+            }
+          }
+        } else {
+          if (dangerStartClock !== null) {
+            // Back to the static CSS values (300 ms transition).
+            careRefs?.fx.current?.style.removeProperty("opacity");
+            careRefs?.cardGlow.current?.style.removeProperty("opacity");
+          }
+          dangerStartClock = null;
+          breath = { rise: 0, level: 1, pulse: 1 };
+        }
+
         // The 2D route line keeps its colour (no following-distance colouring).
         if (!is2d) {
           ribbon.material.uniforms.color.value.lerp(
@@ -868,9 +985,13 @@ export default function Drive3DLayer({
             Math.min(1, dt * drive3d.distanceStages.colorRatePerSecond),
           );
           // The route highlight fades out while the car pulls over and stops.
-          ribbon.material.uniforms.opacityScale.value = (stageNow === "danger"
-            ? 1.15 + 0.25 * Math.sin(clock * Math.PI * 2 * drive3d.distanceStages.dangerPulseHz)
-            : 1) * (1 - pullOver / pullOverOffsetMeters);
+          // B breathes at its own rate (beginnerCare.pulseHz, on the shared
+          // phase); p1 keeps dangerPulseHz.
+          const dangerScale = careOn
+            ? 1.15 + (breath.pulse - (1 - care.pulseAmplitude))
+            : 1.15 + 0.25 * Math.sin(clock * Math.PI * 2 * drive3d.distanceStages.dangerPulseHz);
+          ribbon.material.uniforms.opacityScale.value = (stageNow === "danger" ? dangerScale : 1) *
+            (1 - pullOver / pullOverOffsetMeters);
           stageEl.dataset.distanceStage = stageNow;
         }
 
@@ -958,6 +1079,12 @@ export default function Drive3DLayer({
         ownRenderer.domElement.remove();
         ownRenderer.dispose();
       }
+      disposeCare?.();
+      // The screen frame layer (owned by App) and the card glow outlive this
+      // loop: drop a breathing opacity it may have left behind.
+      const careRefs = careRefsRef.current;
+      careRefs?.fx.current?.style.removeProperty("opacity");
+      careRefs?.cardGlow.current?.style.removeProperty("opacity");
       for (const el of sprites) el.remove();
     };
   }, [playbackKey, playbackStartMs, playbackEndMs, view]);
