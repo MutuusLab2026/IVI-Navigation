@@ -39,7 +39,7 @@ type Point = readonly [number, number];
 
 // Filled chevron (pointing ahead), local metres: x across the lane (+ right),
 // y along the course from the slot distance (+ ahead).
-function chevronShape(): { fill: Point[]; ring: Point[] } {
+export function chevronShape(): { fill: Point[]; ring: Point[] } {
   const { halfWidth: hw, apex, thickness: t, ringWidth: w } = chevron;
   const fill: Point[] = [[-hw, 0], [0, apex], [hw, 0], [hw, -t], [0, apex - t], [-hw, -t]];
   // Ring = the fill offset outward by `ringWidth` (mitred). Outward normals

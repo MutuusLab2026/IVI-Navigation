@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import scenarioTiming from "../config/scenario-timing.json";
+import { ShieldCheckIcon } from "./HunIcons";
 
 // IC/JC guidance: the stage (approach -> entry -> complete) and the distance
 // shown on the top-left banner (RouteBanner), plus the pass-complete toast.
@@ -58,6 +59,54 @@ export function IcJcDoneToast() {
           <text className="icjc-guidance__toast" x="215" y="695">판교 IC를 성공적으로 통과했습니다.</text>
         </g>
       </svg>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// A/B screens only (s01~s09); p1 keeps IcJcDoneToast. Both stay up to
+// ICJC_DONE_HOLD_MS after the shared complete stage ends (UI only: the
+// guidance stage and the server timing are unchanged). `exiting` fades out.
+export const ICJC_DONE_HOLD_MS = 1200;
+
+// A screen (spec J1): the toast's place and size as a flat #1F2123 panel with
+// the #444746 hairline and one plain 28 px line (no icon).
+export function IcJcDoneCardA({ exiting }: { exiting: boolean }) {
+  return (
+    <div
+      className={`icjc-guidance icjc-done-a${exiting ? " icjc-done--exit" : ""}`}
+      role="status"
+      aria-live="polite"
+      aria-label="판교 IC 통과"
+    >
+      <svg className="icjc-guidance__values" viewBox="0 0 1920 1080" aria-hidden="true">
+        <rect x="125" y="639" width="641" height="93" rx="18" fill="#1F2123" stroke="#444746" />
+        <text className="icjc-done-a__text" x="156" y="695">판교 IC 통과</text>
+      </svg>
+    </div>
+  );
+}
+
+// B screen (spec K1 §1.3): mint Beginner Care pass card on the left, above
+// the ETA card. `nextText` is the distance to the next guidance point.
+export function IcJcDoneCardB({ exiting, nextText }: { exiting: boolean; nextText: string }) {
+  return (
+    <div className="icjc-done-b-layer hun-layer" role="status" aria-live="polite" aria-label="판교 IC 통과">
+      <div className={`icjc-done-b${exiting ? " icjc-done--exit" : ""}`}>
+        <div className="icjc-done-b__badge">
+          <svg viewBox="0 0 44 44" aria-hidden="true">
+            <path d="M10 23l8 8 16-17" fill="none" stroke="#3DD6C0" strokeWidth="5.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+        <div className="icjc-done-b__copy">
+          <span className="fd-care">
+            <ShieldCheckIcon />
+            Beginner Care Pass
+          </span>
+          <strong className="icjc-done-b__title">판교 IC 통과</strong>
+          <span className="icjc-done-b__text">잘하셨어요! 다음 안내까지 {nextText}</span>
+        </div>
+      </div>
     </div>
   );
 }

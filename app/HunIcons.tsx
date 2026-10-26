@@ -109,3 +109,37 @@ export function ShieldCheckIcon() {
     </svg>
   );
 }
+
+// A screen card (A1): solid stage-colour shapes with the mark cut out in the
+// card colour, like the route banner's solid turn arrow.
+export function WarningSolidIcon() {
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <path
+        d="M32 5 61 57H3Z"
+        fill="currentColor"
+        stroke="currentColor"
+        strokeWidth="4"
+        strokeLinejoin="round"
+      />
+      <rect x="29" y="22" width="6" height="19" rx="3" fill="#1F2123" />
+      <circle cx="32" cy="48" r="3.6" fill="#1F2123" />
+    </svg>
+  );
+}
+
+export function CheckSolidIcon() {
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <circle cx="32" cy="32" r="29" fill="currentColor" />
+      <path
+        d="M19 33l9 9 18-19"
+        fill="none"
+        stroke="#1F2123"
+        strokeWidth="6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}

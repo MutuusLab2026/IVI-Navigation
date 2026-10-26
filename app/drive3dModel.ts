@@ -163,6 +163,27 @@ export function buildGuidance3d(
   };
 }
 
+// Banner values once the IC/JC guidance has finished ("passed"). The IC/JC
+// stages run on display time and end a little before the car reaches the
+// split, so the first guidance segment (the IC itself, "170 m 판교 IC") would
+// otherwise stay on the banner after the pass-complete card. Skip to the next
+// segment, with its distance measured from the car (continuous with what
+// buildGuidance3d shows after the split). No-op for other guidance data.
+export function guidanceAfterIcjcPassed(guidance: NavigationGuidanceData): NavigationGuidanceData {
+  const [ic, next] = drive3d.guidance.segments;
+  if (!next || guidance.icjcRemainingMeters === undefined || guidance.labelText !== ic.label) return guidance;
+  const distanceMeters = drive3d.course.exitGoreMeters - guidance.icjcRemainingMeters;
+  return {
+    ...guidance,
+    currentDistanceText: formatDistance(Math.max(0, next.targetMeters - distanceMeters)),
+    instruction: next.label,
+    currentManeuver: next.maneuver,
+    nextDistanceText: next.nextText,
+    nextManeuver: next.nextManeuver,
+    labelText: next.label,
+  };
+}
+
 // Ego distance along the course at `scenarioSeconds` into the drive: cruise
 // speed until just after the exit split, then an eased slow-down so the whole
 // 80 s drive stays inside the overpass-free straight (no loop / jump back).

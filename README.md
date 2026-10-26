@@ -296,7 +296,7 @@ A/B 실행(`RUN-AB.cmd`)에서는 RC SSE를 끈다.
 
 - 적용 대상: `/runtime-config`의 `instance`가 `s01`~`s09`이고 현재 뷰가 3D인 화면(B).
   판정식은 `App.tsx`의 `/^s\d+$/.test(instance) && currentView === "3d"`다.
-  A(2D)와 `p1`(기능제어 3D)은 기존 카드와 화면 그대로다. 단계 판정(13/20 m),
+  A(2D)는 아래 A 카드, `p1`(기능제어 3D)은 기존 카드와 화면 그대로다. 단계 판정(13/20 m),
   14초 타임라인, 거리 곡선(`alertGapMeters`, 3D 앞차의 목표)은 A/B/p1 공통이다.
 - 거리 곡선(v6.3, `app/FollowingDistanceDanger.tsx` `ALERT_CURVE`): 카드 등장 후 초 기준으로
   0~5.4초 19.5→9 m 접근(3.1초에 13 m 통과 = 위험), 5.4~6.9초 9→8.4 m, 6.9~13.4초 8.4→21.5 m
@@ -324,6 +324,53 @@ A/B 실행(`RUN-AB.cmd`)에서는 RC SSE를 끈다.
   단계 상한, 형상, 여유 거리, 색, 페이드 시간, `leadGray`).
 - B 설정: `distanceStages.beginnerCare`(맥동 Hz·진폭, 선행차 최소 불투명도 1.0,
   `recoveryFlash` 기본 `false`, `leadCue`). 폰트 번들은 없다(v5의 Pretendard 라벨 폰트 삭제).
+
+### A 전방 안전거리 카드 (A1, 2026-10-26)
+
+- 적용 대상: `instance`가 `s01`~`s09`이고 현재 뷰가 2D인 화면(A). 판정식은 `App.tsx`의
+  `/^s\d+$/.test(instance) && currentView === "2d"`, `FollowingDistanceDanger` `variant="a-std"`.
+  곡선·단계·14초 타임라인·등장 시점은 B·p1과 공통이고 UI만 다르다. `p1`은 원본 카드(`variant="a"`) 그대로.
+- 형태: 좌상단 경로 배너와 같은 문법(Google AAOS 계열). 642×196, right 18 / bottom 145,
+  `#1F2123` 불투명 + `#444746` 1px, 반경 18. 아이콘 64(주의·위험 채운 경고 삼각형, 정상 채운 체크 원,
+  `HunIcons` `WarningSolidIcon`/`CheckSolidIcon`)에만 단계색 1개(주의 `#F2B33D`, 위험 `#EE4B4B`, 정상 `#5BBF6B`).
+- 글자: `{n} m` 42/600 흰색 · `{단계} · {행동}` 28/500 흰색 · `앞차와 거리 · Beginner Care Pass` 24/400 `#c7c7c7`.
+  행동 문구: 주의 "속도를 줄여 거리를 넓혀 주세요", 위험 "안전 거리를 확보하세요", 정상 "안전 거리 유지 중".
+- 효과 없음: 그림자·글로우·그라데이션·맥동·칩·진행선·화면 효과·지도 표시 없음. 등장/퇴장은 opacity 250 ms.
+  스타일은 `main.css` `.fd-std-card*`.
+- 캡처: `docs/design/ab-banner-a/shots/` (A 단계별, B·p1·wall 회귀).
+
+### A IC/JC 안내 (J1, 2026-10-26)
+
+- 적용 대상: A 판정 화면(`s01`~`s09` + 2D)만. 단계(`useIcJcStage`: 접근 0~55 %, 진입 55~85 %, 완료 85~100 % of
+  `icjcDisplayMs`)·거리·타이밍은 B·p1과 공통이고 UI만 다르다. 컴포넌트 `RouteBanner.tsx` `RouteBannerIcJcA`,
+  `IcJcGuidance.tsx` `IcJcDoneCardA`.
+- 접근·진입: 일반 경로 배너(`#1F2123`, `#444746` 1px, r18) + 42/28/24 문구("판교 IC" / 접근 "오른쪽 차로로 미리 이동",
+  진입 "오른쪽 출구로 진입", 24/400 `#c7c7c7`) + 아래 차로 화살표 줄(642×94, `#01080F`, 일반 차로 직진 `#8E9194`,
+  목표 차로 우회전 `#007BE4`, 점선 구분 `#444746`). 큰 화살표는 두 단계 모두 RIGHT. 파란 면·그림자·글로우 없음.
+- 통과: 토스트 자리(x125 y639 641×93)에 `#1F2123` 평판 + "판교 IC 통과" 28/500 텍스트만(아이콘 없음).
+  공용 완료 구간이 끝난 뒤 1.2 s 더 표시(`ICJC_DONE_HOLD_MS`, 마지막 250 ms 페이드). 다른 시나리오가 시작되면 즉시 사라짐.
+- 캡처: `docs/design/ab-banner-a/shots/icjc/`.
+
+### B IC/JC 안내 (K1v2, 2026-10-26, Beginner Care)
+
+- 적용 대상: B 판정 화면(`s01`~`s09` + 3D, `beginnerCare`)만. 단계·거리·타이밍은 공통.
+  컴포넌트 `RouteBannerIcJcB`, `IcJcDoneCardB`, 3D 노면 표시 `app/icjcCue.ts`.
+- 배너: 기존 IC 배너(`BigArrow` RIGHT, `#0A375B`, 원근 4차로 `LanePanel`)를 유지하고 좌상단 파랑 워시, Beginner Care Pass
+  배지, 28px 안내(핵심어 700 흰색: 접근 "**오른쪽 끝 차로**로 미리 이동하세요", 진입 "**오른쪽 출구**로 나가세요"),
+  현재 차로 하이라이트(접근 3차로 `#A2CEFF`, 진입 출구 차로 흰색 바닥선, 240 ms 전환), 테두리 1.5px `rgba(122,176,255,.72)`,
+  글로우 44px `rgba(61,123,240,.32)`(접근 단계 0.5 Hz 숨쉬기). 차량 아이콘 없음.
+- 목표(출구) 차로 칸 깜빡임: 접근 단계만 opacity 0.75↔1.0, 0.8 Hz. reduced-motion이면 정지.
+- 노면(3D): 목표 차로 강조(`#3D7BF0`, ego+3~140 m, 채움 α ≤ .30 + 양 끝선)와 흰 채움·파랑 테 쉐브론 4개(+6/12/18/24 m,
+  계획 경로를 따라 차로 변경·출구로, 1.2 s 주기 순차 흐름). 완료 시 250 ms 페이드 아웃. 접근 단계에는 화면 우측 120px
+  파랑 가장자리 유도(`.icjc-edge`, 0.8 Hz α .6~1).
+- 통과: 좌측(x125 y545 641×190) 민트 완료 카드 — 체크 원 88 + 배지 + "판교 IC 통과" 42/600 +
+  "잘하셨어요! 다음 안내까지 {다음 안내 거리}" 28/500. A와 같이 1.2 s 더 표시.
+- 캡처: `docs/design/ab-banner-v2/shots/icjc/` (B 단계별 + p1 회귀).
+
+`p1`은 IC/JC도 기존 파란 배너·초록 토스트 그대로다.
+
+- 버그 수정(공통, A/B/p1): IC/JC 완료 후 일반 경로 배너에 이미 지난 "170 m 판교 IC"가 남던 문제 — 완료 시점부터는
+  `drive3dModel.ts` `guidanceAfterIcjcPassed`로 다음 안내 지점("2.4 km 경부고속도로 일산, 서울 방면", 다음 1.3 km 우측)을 보여 준다.
 
 ### 화면 보기 (4176)
 

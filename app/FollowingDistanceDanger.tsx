@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type Ref } from "react";
 import drive3d from "../config/drive-3d.json";
-import { ShieldCheckIcon, WarningIcon } from "./HunIcons";
+import { CheckSolidIcon, ShieldCheckIcon, WarningIcon, WarningSolidIcon } from "./HunIcons";
 import scenarioTiming from "../config/scenario-timing.json";
 
 // Gap to the lead car while the card is shown, by seconds since it appeared.
@@ -46,9 +46,10 @@ type FollowingDistanceDangerProps = {
     distanceText: string;
   };
   exiting?: boolean;
-  // "b": the B (Beginner Care, 3D A/B slot) card. "a" (default) is the
-  // original card, used by A screens and p1.
-  variant?: "a" | "b";
+  // "b": the B (Beginner Care, 3D A/B slot) card. "a-std": the A screen card
+  // (2D A/B slot), a plain route-banner style card. "a" (default) is the
+  // original card, used by p1.
+  variant?: "a" | "a-std" | "b";
   // Current stage, for the B screen effects (null when the card unmounts).
   onStageChange?: (stage: Stage | null) => void;
   // B: the card (icon ring phase) and the danger glow behind it, written by
@@ -87,6 +88,13 @@ const COPY_B: Record<Stage, { title: string; body: string }> = {
   caution: { title: "안전 거리 주의", body: COPY.caution.body },
 };
 
+// A screen card copy: stage word and a short action, one line.
+const COPY_A_STD: Record<Stage, { word: string; action: string }> = {
+  normal: { word: "정상", action: "안전 거리 유지 중" },
+  caution: { word: "주의", action: "속도를 줄여 거리를 넓혀 주세요" },
+  danger: { word: "위험", action: "안전 거리를 확보하세요" },
+};
+
 export default function FollowingDistanceDanger({
   warning,
   exiting = false,
@@ -117,6 +125,37 @@ export default function FollowingDistanceDanger({
     onStageChange?.(exiting ? null : stage);
   }, [stage, exiting, onStageChange]);
   useEffect(() => () => onStageChange?.(null), [onStageChange]);
+
+  if (variant === "a-std") {
+    // A card: same grammar as the top-left route banner (flat #1F2123 panel,
+    // 18 radius, 42/28/24 type) and one stage colour on the icon. No glow,
+    // pulse, chips or screen effects; enter/exit is an opacity fade.
+    const a = COPY_A_STD[stage];
+    return (
+      <div
+        className="following-distance-danger hun-layer"
+        role="status"
+        aria-live="assertive"
+        aria-label={`${warning.statusText}. ${a.word}, ${a.action}`}
+      >
+        <div
+          className={`fd-std-card${exiting ? " fd-std-card--exit" : ""}`}
+          data-stage={stage}
+        >
+          <div className="fd-std-card__icon">
+            {stage === "normal" ? <CheckSolidIcon /> : <WarningSolidIcon />}
+          </div>
+          <div className="fd-std-card__copy">
+            <strong className="fd-std-card__value">{gap} m</strong>
+            <span className="fd-std-card__title">
+              {a.word} · {a.action}
+            </span>
+            <span className="fd-std-card__sub">앞차와 거리 · Beginner Care Pass</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (variant === "b") {
     // B card: the original card with the Beginner Care Pass badge in place of
