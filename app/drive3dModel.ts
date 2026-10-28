@@ -78,7 +78,7 @@ export function laneLateralMeters(distanceMeters: number, lane: number) {
 
 // Lateral position of the ego path: its lane, then (once `takeExit`) an eased
 // move from that lane into the exit ramp, following the ramp afterwards.
-const smoothStep = (t: number) => {
+export const smoothStep = (t: number) => {
   const u = Math.min(1, Math.max(0, t));
   return u * u * (3 - 2 * u);
 };

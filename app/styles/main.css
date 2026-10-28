@@ -538,8 +538,7 @@ body,
 }
 
 .following-distance-danger,
-.icjc-guidance,
-.feature-problem-notification {
+.icjc-guidance {
   position: absolute;
   inset: 0;
   z-index: 6;
@@ -552,16 +551,6 @@ body,
 
 
 
-
-.feature-problem-notification {
-  z-index: 7;
-}
-
-.feature-problem-notification__card {
-  transform-box: fill-box;
-  transform-origin: right bottom;
-  animation: warning-hun-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
-}
 
 .following-distance-danger__card {
   position: absolute;
@@ -1744,6 +1733,158 @@ body,
   .fd-std-card,
   .fd-std-card--exit {
     animation-duration: 1ms;
+  }
+}
+
+/* Scenario 1 (p1) Kill Switch flow card (KillFlowCard, K3): one card for the
+   stop request, the 5 s apply (spinner) and the Safe Default done notice. A1 surface
+   (#1F2123, #444746 hairline, 18 radius) with a darker full-width status row.
+   Spec: 744x272 at right 18 / bottom 145 (design px). The frame stays; only
+   the contents fade when the stage changes. No glow, pulse or red. */
+.kill-flow-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+}
+
+.kill-flow-card {
+  --stage: #f2b33d;
+  position: absolute;
+  right: calc(18 * var(--u));
+  bottom: calc(145 * var(--u));
+  box-sizing: border-box;
+  width: calc(744 * var(--u));
+  height: calc(272 * var(--u));
+  overflow: hidden;
+  border: calc(1 * var(--u)) solid #444746;
+  border-radius: calc(18 * var(--u));
+  color: #fff;
+  background: #1f2123;
+  animation: fd-std-fade-in 250ms ease-out both;
+}
+
+.kill-flow-card[data-stage="applying"] {
+  --stage: #007be4;
+}
+
+.kill-flow-card[data-stage="applied"] {
+  --stage: #5bbf6b;
+}
+
+.kill-flow-card--exit {
+  animation: fd-std-fade-out 250ms ease-in both;
+}
+
+.kill-flow-card__main {
+  box-sizing: border-box;
+  height: calc(194 * var(--u));
+  padding: 0 calc(32 * var(--u)) 0 calc(34 * var(--u));
+  display: flex;
+  align-items: center;
+  gap: calc(30 * var(--u));
+  animation: kill-flow-content-in 200ms ease-out both;
+}
+
+.kill-flow-card__icon {
+  flex: none;
+  width: calc(64 * var(--u));
+  height: calc(64 * var(--u));
+  color: var(--stage);
+}
+
+.kill-flow-card__icon svg,
+.kill-flow-card__row-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.kill-flow-card__copy {
+  min-width: 0;
+}
+
+.kill-flow-card__title {
+  font-size: calc(42 * var(--u));
+  font-weight: 600;
+  line-height: calc(48 * var(--u));
+  white-space: nowrap;
+}
+
+.kill-flow-card__body {
+  margin-top: calc(6 * var(--u));
+  font-size: calc(28 * var(--u));
+  font-weight: 500;
+  line-height: calc(38 * var(--u));
+  white-space: nowrap;
+}
+
+.kill-flow-card__row {
+  position: relative;
+  box-sizing: border-box;
+  height: calc(76 * var(--u));
+  padding: 0 calc(32 * var(--u)) 0 calc(34 * var(--u));
+  display: flex;
+  align-items: center;
+  border-top: calc(1 * var(--u)) solid #444746;
+  background: #16181a;
+}
+
+/* Applying: indeterminate spinner at the right of the title/body block (56,
+   stroke 6, #444746 track + quarter #007BE4 arc, 1 turn/s). The done card
+   comes only from the server state. */
+.kill-flow-card__spinner {
+  flex: none;
+  display: block;
+  width: calc(56 * var(--u));
+  height: calc(56 * var(--u));
+  margin-left: auto;
+  animation: kill-flow-spin 1s linear infinite;
+}
+
+.kill-flow-card__row-content {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  animation: kill-flow-content-in 200ms ease-out both;
+}
+
+.kill-flow-card__row-icon {
+  flex: none;
+  width: calc(32 * var(--u));
+  height: calc(32 * var(--u));
+  color: #e1e3e1;
+}
+
+.kill-flow-card__row-text {
+  color: #fff;
+  font-size: calc(28 * var(--u));
+  font-weight: 500;
+  line-height: calc(38 * var(--u));
+  white-space: nowrap;
+}
+
+@keyframes kill-flow-content-in {
+  from { opacity: 0; }
+}
+
+@keyframes kill-flow-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Fades become instant; the spinner keeps turning (rotation, not a flash),
+   only slower. */
+@media (prefers-reduced-motion: reduce) {
+  .kill-flow-card,
+  .kill-flow-card--exit,
+  .kill-flow-card__main,
+  .kill-flow-card__row-content {
+    animation-duration: 1ms;
+  }
+
+  .kill-flow-card__spinner {
+    animation-duration: 2s;
   }
 }
 

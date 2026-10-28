@@ -143,3 +143,44 @@ export function CheckSolidIcon() {
     </svg>
   );
 }
+
+// Kill Switch flow card (p1, K3): filled shield with the mark cut out. The cut
+// colour changes with the surface underneath (card, status row or the blue
+// progress fill), so it is a prop. `small` uses slightly heavier strokes for
+// the 32 px status-row box.
+const SHIELD_PATH = "M32 4 57 13V31C57 45 47 55 32 60 17 55 7 45 7 31V13Z";
+
+type ShieldSolidIconProps = { cut?: string; small?: boolean };
+
+export function ShieldPowerSolidIcon({ cut = "#1F2123", small = false }: ShieldSolidIconProps) {
+  const width = small ? 6 : 5;
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <path d={SHIELD_PATH} fill="currentColor" />
+      <path
+        d="M24.5 24.5A11 11 0 1 0 39.5 24.5"
+        fill="none"
+        stroke={cut}
+        strokeWidth={width}
+        strokeLinecap="round"
+      />
+      <path d={small ? "M32 18V31" : "M32 19V31"} stroke={cut} strokeWidth={width} strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function ShieldCheckSolidIcon({ cut = "#1F2123", small = false }: ShieldSolidIconProps) {
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <path d={SHIELD_PATH} fill="currentColor" />
+      <path
+        d={small ? "M20 32l9 9 15-16" : "M21 32l8 8 15-16"}
+        fill="none"
+        stroke={cut}
+        strokeWidth={small ? 7 : 6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}

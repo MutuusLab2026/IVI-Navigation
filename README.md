@@ -155,9 +155,9 @@ reset → offer → 수락 Touch → 적용 중(2초) → 완료 확인 Touch �
 → 8초 전방 안전거리 카드(주의 → 약 11초 위험 → 17.5초 주의 → 20초 정상, 14초 표시·22초 종료) → 23.5초 IC·JC 안내
 → 25.5초 우측 차로 이동 → 약 32.5초 진출로 진입
 → 진출로를 따라 계속 직진 → notification(Web Kill 후 RC카가 자동 전송, 또는 Trigger)
-→ 3초 뒤 서서히 정차(3D 유지) → 정차 2초 뒤 자동 kill → Safe Default 표시
-→ Safe Default 8초 후 목적지 화면(destination-overview)으로 자동 복귀
-→ `report`는 필요할 때 직접 Trigger로 실행
+→ 3초 뒤 서서히 정차(3D 유지, 정차 요청 카드) → 정차 즉시 Kill Switch 적용 중(5초, kill-applying)
+→ Safe Default 전환 완료(4초, kill-applied) → 같은 경로로 다시 출발(safe-default-driving)
+→ 이후 일반 주행 화면 그대로, `reset`으로만 끝남
 ```
 
 - `distance-alert`는 14초(`scenario-timing.json` `followingDistanceDisplayMs`), `icjc`는 11.8초
@@ -165,18 +165,24 @@ reset → offer → 수락 Touch → 적용 중(2초) → 완료 확인 Touch �
   23.5초 IC·JC 안내 전에 끝나야 하므로 최대 약 15초다.
 - 진출로를 빠져나간 뒤(약 620 m부터) 도로가 2차로로 넓어지고 오른쪽에 갓길이 생기며,
   주변 차량은 진출 직후 사라진다.
-- 기능 이상 알림은 RC카(Jetson)가 보내거나 `notification` Trigger로 호출한다. 알림이
-  뜨고 3초 뒤 차가 6초에 걸쳐 오른쪽 갓길로 들어가며 멈추고(3D 유지), 멈춘 뒤 2초가
-  지나면 `kill`(Safe Default)을 자동으로 호출한다. Safe Default는 8초 표시한 뒤
-  목적지 화면(`destination-overview`)으로 자동 복귀한다. 복귀 후 `report`를 보낸다.
+- 기능 이상 알림은 RC카(Jetson)가 보내거나 `notification` Trigger로 호출한다. 우하단에
+  정차 요청 카드(`KillFlowCard`)가 뜨고 3초 뒤(720 m 이전이면 그 지점부터) 차가 6초에 걸쳐
+  오른쪽 갓길로 들어가며 멈춘다(3D 유지). 멈춘 프레임에 화면이
+  `POST /mock/action/notice-stopped`를 보내 `kill-applying`(5초, `killApplyingMs`) →
+  `kill-applied`(4초, `killAppliedDisplayMs`) → `safe-default-driving`으로 서버가 넘긴다.
+  같은 카드가 내용만 바꿔 정차 요청 → 적용 중(회전 스피너) → 전환 완료를 보여 주고, 재개 후에는
+  카드가 없다. 차는 6초(`stopOnNotice.resumeSeconds`)에 걸쳐 차로로 돌아오며 같은 경로로
+  계속 달린다. 이 세 상태에서는 `reset` 외 Trigger(`notification`, `report`, `kill` 등)를
+  409로 무시한다. 정차 요청 중(`feature-problem-notification`)에도 `distance-alert`, `icjc`,
+  `destination`, `report`, `kill`, 주행 종료(`playback-stopped`)는 409다(`notification` 재수신만
+  허용). 주행 길이·끝 처리는 기존과 같다.
 - `driving`은 초기 화면, 체험권 화면, 목적지 화면 등을 포함해 어느 상태에서든 바로
   주행 화면으로 전환한다. `distance-alert`와 `icjc`는 계속 주행 상태에서만 허용한다.
 - 확인용: 주소 끝에 `?from=50`처럼 초를 붙이면 일반 주행을 그 시점부터 시작한다.
 - `destination`을 보내면 현재 주행 위치와 관계없이 목적지 전체 지도 화면으로 즉시
   이동한다.
-- 기능 이상 알림 후 정차하면 `kill`(Safe Default)이 자동 실행된다. 목적지 화면에서는
-  자동 실행되지 않으므로 필요하면 `kill` Trigger를 보낸다. Safe Default가 사라져
-  목적지 화면으로 복귀한 후 `report`를 보낸다.
+- `kill` Trigger는 목적지 화면(`destination-overview`)에서만 받는다(수동 경로, A/B 화면
+  포함). Safe Default 안내를 8초 표시한 뒤 목적지 화면으로 복귀하고, 그 뒤 `report`를 보낸다.
 
 ## 3D 주행 화면
 

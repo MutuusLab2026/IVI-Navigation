@@ -18,8 +18,8 @@ import DecorativeTouchLayer, {
   type DecorativeTouchVariant,
 } from "./DecorativeTouchLayer";
 import FollowingDistanceDanger, { type Stage as FollowingStage } from "./FollowingDistanceDanger";
-import FeatureProblemNotification from "./FeatureProblemNotification";
 import GoogleMapLayer from "./GoogleMapLayer";
+import KillFlowCard, { type KillFlowStage } from "./KillFlowCard";
 import {
   ICJC_DONE_HOLD_MS,
   IcJcDoneCardA,
@@ -55,6 +55,9 @@ type ScenarioState =
   | "icjc-approach"
   | "following-distance-alert"
   | "feature-problem-notification"
+  | "kill-applying"
+  | "kill-applied"
+  | "safe-default-driving"
   | "safe-default"
   | "driving-report";
 
@@ -71,6 +74,9 @@ const scenarioStates = new Set<ScenarioState>([
   "icjc-approach",
   "following-distance-alert",
   "feature-problem-notification",
+  "kill-applying",
+  "kill-applied",
+  "safe-default-driving",
   "safe-default",
   "driving-report",
 ]);
@@ -228,17 +234,14 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
     [],
   );
 
-  // Car stopped after the feature-problem notice: switch to Safe Default (kill)
-  // on its own, as the demo would after the driver has pulled over.
+  // Car has come to a full stop after the feature-problem notice: the server
+  // starts applying the Kill Switch (5 s), shows the done notice (4 s) and
+  // then resumes the drive as safe-default-driving.
   const handleStoppedForNotice = useCallback(() => {
-    void fetch("/mock/trigger", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event: "kill" }),
-    }).then((response) => {
+    void fetch("/mock/action/notice-stopped", { method: "POST" }).then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
     }).catch((error: unknown) => {
-      console.error("[IVI MOCK] Automatic kill after stop failed.", error);
+      console.error("[IVI MOCK] Notice-stopped action failed.", error);
     });
   }, []);
 
@@ -314,11 +317,28 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
     }
   };
 
+  // Kill Switch flow after the stop (p1): the driving screen stays (route
+  // banner, ETA, 3D view); the car stands, then drives on along the same route.
+  const isKillFlowAfterStop =
+    scenario === "kill-applying" ||
+    scenario === "kill-applied" ||
+    scenario === "safe-default-driving";
+  const killFlowStage: KillFlowStage | null =
+    /^s\d+$/.test(instance)
+      ? null
+      : scenario === "feature-problem-notification"
+        ? "request"
+        : scenario === "kill-applying"
+          ? "applying"
+          : scenario === "kill-applied"
+            ? "applied"
+            : null;
   const isDriving =
     scenario === "driving" ||
     scenario === "icjc-approach" ||
     scenario === "following-distance-alert" ||
-    scenario === "feature-problem-notification";
+    scenario === "feature-problem-notification" ||
+    isKillFlowAfterStop;
   const icjc = useIcJcStage(scenario === "icjc-approach", icjcPreview, navigationGuidance.icjcRemainingMeters);
   // Blue IC/JC banner while approaching and entering; once passed, the normal
   // banner (next road) is shown again.
@@ -482,6 +502,11 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             onStatusChange={setDrive3dStatus}
             paused={!isDriving}
             stopRequested={scenario === "feature-problem-notification"}
+            resumeRequested={
+              scenario !== "feature-problem-notification" &&
+              scenario !== "kill-applying" &&
+              scenario !== "kill-applied"
+            }
             onStoppedForNotice={handleStoppedForNotice}
             layout={isPreDriveScene ? "home" : "driving"}
             view={currentView}
@@ -730,8 +755,11 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
           />
         )}
 
-        {scenario === "feature-problem-notification" && (
-          <FeatureProblemNotification />
+        {killFlowStage && (
+          <KillFlowCard
+            stage={killFlowStage}
+            exiting={transientExitScenario === "kill-applied"}
+          />
         )}
 
         {scenario === "safe-default" && (
