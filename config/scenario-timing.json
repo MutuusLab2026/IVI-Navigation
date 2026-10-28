@@ -4,5 +4,7 @@
   "icjcDisplayMs": 11800,
   "drivingEndMs": 1800000,
   "safeDefaultDisplayMs": 8000,
+  "killApplyingMs": 5000,
+  "killAppliedDisplayMs": 4000,
   "hunExitMs": 250
 }

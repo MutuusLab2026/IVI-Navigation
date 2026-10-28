@@ -71,6 +71,13 @@ const drivingStates = new Set([
   "icjc-approach",
   "feature-problem-notification",
 ]);
+// Driving states before the feature-problem notice. Once the stop request is
+// shown, only notification (same state), notice-stopped and reset apply, so
+// the Kill Switch flow cannot be skipped (distance/IC-JC/destination/playback
+// stop are rejected with 409).
+const preNoticeDrivingStates = new Set(
+  [...drivingStates].filter((state) => state !== "feature-problem-notification"),
+);
 const reportReadyStates = new Set(["destination-overview", "safe-default"]);
 const triggerRules = new Map([
   ["offer", { from: "default", to: "offer" }],
@@ -79,12 +86,15 @@ const triggerRules = new Map([
   // dispatcher가 Operation Web의 a/b를 start로 변환해 보낸다. 화면은 자기 variant를
   // 이미 알고 있으므로 이벤트에 variant를 싣지 않는다.
   ["start", { from: new Set(["default", "safe-default", "destination-overview"]), to: "driving" }],
-  ["distance-alert", { from: drivingStates, to: "following-distance-alert" }],
-  ["icjc", { from: drivingStates, to: "icjc-approach" }],
+  ["distance-alert", { from: preNoticeDrivingStates, to: "following-distance-alert" }],
+  ["icjc", { from: preNoticeDrivingStates, to: "icjc-approach" }],
   ["notification", { from: drivingStates, to: "feature-problem-notification" }],
-  ["destination", { from: drivingStates, to: "destination-overview" }],
-  // Also from the feature-problem notice: the car has stopped there (3D view).
-  ["kill", { from: new Set(["destination-overview", "feature-problem-notification"]), to: "safe-default" }],
+  ["destination", { from: preNoticeDrivingStates, to: "destination-overview" }],
+  // Manual Kill from the destination screen only. Scenario 1 (p1) applies the
+  // Kill Switch itself once the car has stopped for the feature-problem notice
+  // (/mock/action/notice-stopped → kill-applying → kill-applied →
+  // safe-default-driving); those states take no other trigger but reset.
+  ["kill", { from: new Set(["destination-overview"]), to: "safe-default" }],
   ["report", { from: reportReadyStates, to: "driving-report" }],
   ["reset", { from: null, to: "default" }],
 ]);
@@ -97,6 +107,8 @@ let drivingSequenceTimers = [];
 let playbackStopHandled = false;
 let scenarioPhase = "idle";
 let safeDefaultReceived = false;
+// When the current state was entered (ms since epoch), for /health checks.
+let stateSince = Date.now();
 const transientRules = new Map([
   ["icjc-approach", { dismissAfterMs: scenarioTiming.icjcDisplayMs, exitBeforeMs: 0 }],
   ["following-distance-alert", {
@@ -108,6 +120,18 @@ const transientRules = new Map([
     exitBeforeMs: scenarioTiming.hunExitMs,
     returnTo: "destination-overview",
   }],
+  // Scenario 1 Kill Switch flow after the stop: apply (5 s), done notice (4 s,
+  // last hunExitMs fading out), then drive on as safe-default-driving.
+  ["kill-applying", {
+    dismissAfterMs: scenarioTiming.killApplyingMs,
+    exitBeforeMs: 0,
+    returnTo: "kill-applied",
+  }],
+  ["kill-applied", {
+    dismissAfterMs: scenarioTiming.killAppliedDisplayMs,
+    exitBeforeMs: scenarioTiming.hunExitMs,
+    returnTo: "safe-default-driving",
+  }],
 ]);
 const touchActions = new Map([
   ["/mock/action/trial-accept", { from: "offer", to: "activation-applying" }],
@@ -116,6 +140,8 @@ const touchActions = new Map([
   ["/mock/action/open-navigation", { from: "active", to: "map-overview" }],
   ["/mock/action/icjc-progress", { from: "driving", to: "icjc-approach" }],
   ["/mock/action/report-dismiss", { from: "driving-report", to: "default" }],
+  // p1 3D view: the car has come to a full stop for the feature-problem notice.
+  ["/mock/action/notice-stopped", { from: "feature-problem-notification", to: "kill-applying" }],
 ]);
 
 const mimeTypes = {
@@ -219,6 +245,13 @@ function scheduleTransientDismiss(state) {
       if (state === "safe-default") {
         scenarioPhase = "destination-ready";
       }
+      if (state === "kill-applying") {
+        safeDefaultReceived = true;
+        scenarioPhase = "kill-applied";
+      }
+      if (state === "kill-applied") {
+        scenarioPhase = "safe-default-driving";
+      }
       broadcast(rule.returnTo ?? "driving", "transient-timeout");
     }
   }, rule.dismissAfterMs);
@@ -226,6 +259,7 @@ function scheduleTransientDismiss(state) {
 
 function broadcast(state, cause = "scenario") {
   clearTransientTimers();
+  if (currentState !== state) stateSince = Date.now();
   currentState = state;
   broadcastEvent("scenario", state);
   scheduleTransientDismiss(state);
@@ -290,6 +324,7 @@ const server = createServer(async (request, response) => {
       scenarioPhase,
       playbackStopped: playbackStopHandled,
       safeDefaultReceived,
+      stateSince,
       rcLink: rcLink?.status,
       variant,
       view: currentView,
@@ -398,7 +433,7 @@ const server = createServer(async (request, response) => {
   }
 
   if (request.method === "POST" && url.pathname === "/mock/action/playback-stopped") {
-    if (!drivingStates.has(currentState)) {
+    if (!preNoticeDrivingStates.has(currentState)) {
       sendJson(response, 409, {
         error: "Playback stop is not valid in the current screen",
         state: currentState,
@@ -428,6 +463,7 @@ const server = createServer(async (request, response) => {
     scenarioPhase = action.to;
     if (url.pathname === "/mock/action/open-navigation") scenarioPhase = "map-ready";
     if (url.pathname === "/mock/action/report-dismiss") scenarioPhase = "complete";
+    if (url.pathname === "/mock/action/notice-stopped") clearDrivingSequenceTimers();
     broadcast(action.to, `touch-${url.pathname.split("/").at(-1)}`);
     if (url.pathname === "/mock/action/trial-accept") scheduleActivationApplied();
     sendJson(response, 200, { status: "ok", state: currentState });

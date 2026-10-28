@@ -45,6 +45,7 @@ import {
   brakingAt,
   distanceAtSeconds,
   secondsAtDistance,
+  smoothStep,
   trafficVisibilityAfterExit,
   distanceStageFor,
   fromLocal,
@@ -87,7 +88,7 @@ type Drive3DLayerProps = {
   onIcjcApproach?: () => void;
   onPlaybackStop?: (result: { durationSeconds: number; distanceMeters: number }) => void;
   // Called once, `stopOnNotice.killAfterStopSeconds` after the car has stopped
-  // for the feature-problem notice.
+  // for the feature-problem notice (0: on the frame the car comes to a stop).
   onStoppedForNotice?: () => void;
   onStatusChange?: (status: Drive3DStatus) => void;
   // While true the car and traffic stand still: before the drive starts (home,
@@ -98,6 +99,10 @@ type Drive3DLayerProps = {
   // Feature-problem notice shown: the car stops a few seconds later and stays
   // stopped in the 3D view (latched for this drive).
   stopRequested?: boolean;
+  // Kill Switch flow done (p1 safe-default-driving): a car stopped for the
+  // notice pulls back into its lane and drives on along the same route (same
+  // view, no restart). Read through a ref; no effect before a stop.
+  resumeRequested?: boolean;
   // "home": the rounded map panel of the home screen; "driving": the full-width
   // driving map area.
   layout?: "home" | "driving";
@@ -399,6 +404,7 @@ export default function Drive3DLayer({
   paused = false,
   layout = "driving",
   stopRequested = false,
+  resumeRequested = false,
   view = "3d",
   beginnerCare = false,
   beginnerCareRefs,
@@ -419,6 +425,8 @@ export default function Drive3DLayer({
   icjcActiveRef.current = icjcActive;
   const stopRequestedRef = useRef(stopRequested);
   stopRequestedRef.current = stopRequested;
+  const resumeRequestedRef = useRef(resumeRequested);
+  resumeRequestedRef.current = resumeRequested;
   const beginnerCareRef = useRef(beginnerCare);
   beginnerCareRef.current = beginnerCare;
   const careRefsRef = useRef(beginnerCareRefs);
@@ -662,6 +670,11 @@ export default function Drive3DLayer({
       // Lateral move (m) from the ego lane onto the shoulder while stopping.
       let pullOver = 0;
       let stoppedNotified = false;
+      // Drive resumed after the stop: scenario time the car set off again, and
+      // the time shift that puts it back on the normal drive profile after
+      // the re-acceleration (same route, later in time).
+      let resumeFrom: number | null = null;
+      let resumeShift = 0;
       // Latest scenario time, read by the renderer (onDraw).
       let scenarioNow = playbackStartMs / 1000;
       // The ego takes the exit once the IC/JC lane change has begun.
@@ -877,12 +890,42 @@ export default function Drive3DLayer({
             secondsAtDistance(drive3d.stopOnNotice.notBeforeMeters),
           );
         }
-        const braking = brakeFrom !== null && scenarioSeconds > brakeFrom
-          ? brakingAt(scenarioSeconds, brakeFrom)
-          : null;
-        egoDistance = braking ? braking.distanceMeters : distanceAtSeconds(scenarioSeconds);
-        const speedLoss = braking?.speedLossMs ?? 0;
-        pullOver = braking?.pullOverMeters ?? 0;
+        const brakeSeconds = drive3d.stopOnNotice.brakeSeconds;
+        const resumeSeconds = drive3d.stopOnNotice.resumeSeconds;
+        if (
+          resumeFrom === null && brakeFrom !== null && running && resumeRequestedRef.current &&
+          scenarioSeconds >= brakeFrom + brakeSeconds
+        ) {
+          // Even re-acceleration from the stop to cruise over resumeSeconds,
+          // then the normal profile shifted in time so the two join smoothly.
+          const stopDistance = brakingAt(brakeFrom + brakeSeconds, brakeFrom).distanceMeters;
+          const cruise = (distanceAtSeconds(brakeFrom + 0.1) - distanceAtSeconds(brakeFrom)) / 0.1;
+          resumeFrom = scenarioSeconds;
+          resumeShift = resumeFrom + resumeSeconds - secondsAtDistance(stopDistance + cruise * resumeSeconds / 2);
+        }
+        let speedLoss = 0;
+        if (resumeFrom !== null && brakeFrom !== null) {
+          const t = scenarioSeconds - resumeFrom;
+          if (t < resumeSeconds) {
+            const stopDistance = brakingAt(brakeFrom + brakeSeconds, brakeFrom).distanceMeters;
+            const cruise = (distanceAtSeconds(brakeFrom + 0.1) - distanceAtSeconds(brakeFrom)) / 0.1;
+            const u = Math.max(0, t);
+            egoDistance = stopDistance + cruise * u * u / (2 * resumeSeconds);
+            speedLoss = cruise * (1 - u / resumeSeconds);
+            // Back from the shoulder into the lane while speeding up.
+            pullOver = pullOverOffsetMeters * (1 - smoothStep(u / resumeSeconds));
+          } else {
+            egoDistance = distanceAtSeconds(scenarioSeconds - resumeShift);
+            pullOver = 0;
+          }
+        } else {
+          const braking = brakeFrom !== null && scenarioSeconds > brakeFrom
+            ? brakingAt(scenarioSeconds, brakeFrom)
+            : null;
+          egoDistance = braking ? braking.distanceMeters : distanceAtSeconds(scenarioSeconds);
+          speedLoss = braking?.speedLossMs ?? 0;
+          pullOver = braking?.pullOverMeters ?? 0;
+        }
         leadPulledAhead += speedLoss * dt;
         takeExit = laneChangeStart !== null;
 
@@ -905,7 +948,7 @@ export default function Drive3DLayer({
         }
         if (
           !stoppedNotified && brakeFrom !== null &&
-          scenarioSeconds >= brakeFrom + drive3d.stopOnNotice.brakeSeconds + drive3d.stopOnNotice.killAfterStopSeconds
+          scenarioSeconds >= brakeFrom + brakeSeconds + drive3d.stopOnNotice.killAfterStopSeconds
         ) {
           stoppedNotified = true;
           cb.onStoppedForNotice?.();
