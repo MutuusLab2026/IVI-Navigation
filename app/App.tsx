@@ -42,6 +42,11 @@ import {
 } from "./SuppliedScenarioArtwork";
 import TouchTarget from "./TouchTarget";
 
+// The dispatcher opens each cell of the 3×3 wall with `?wall=1`.
+const wallMode =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("wall") === "1";
+
 type ScenarioState =
   | "default"
   | "panel-reference"
@@ -465,25 +470,32 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
         data-guidance-mode={isDriving ? "straight-preview" : "hidden"}
         data-fd-stage={beginnerCare ? fdStage ?? "off" : undefined}
       >
-        <GoogleMapLayer
-          playbackKey={playbackKey}
-          suspendDrivingVisuals={show3dDriving && drive3dStatus !== "failed"}
-          scene={
-            isDriving
-              ? "driving"
-              : isDestinationOverview
-                ? "destination"
-                : isMapOverview
-                  ? "overview"
-                  : "home"
-          }
-          playbackDisabled={use3dPlayback}
-          onGuidanceChange={setNavigationGuidance}
-          onProgressChange={handleProgressChange}
-          onPlaybackStop={handlePlaybackStop}
-          onIcjcApproach={handleIcjcApproach}
-          playbackStartMs={playbackStartMs}
-        />
+        {/* The wall shows nine screens in one browser process. Each Google
+            vector map takes a WebGL context next to the virtual 3D view, so
+            nine screens exceed Chrome's context budget and the oldest maps go
+            blank. The virtual map already draws the wall, so the Google layer
+            is only mounted there when the 3D view has failed. */}
+        {(!wallMode || drive3dStatus === "failed") && (
+          <GoogleMapLayer
+            playbackKey={playbackKey}
+            suspendDrivingVisuals={show3dDriving && drive3dStatus !== "failed"}
+            scene={
+              isDriving
+                ? "driving"
+                : isDestinationOverview
+                  ? "destination"
+                  : isMapOverview
+                    ? "overview"
+                    : "home"
+            }
+            playbackDisabled={use3dPlayback}
+            onGuidanceChange={setNavigationGuidance}
+            onProgressChange={handleProgressChange}
+            onPlaybackStop={handlePlaybackStop}
+            onIcjcApproach={handleIcjcApproach}
+            playbackStartMs={playbackStartMs}
+          />
+        )}
 
         {/* 3D driving view over the map area. The 2D layer underneath keeps
             running the route playback that feeds guidance, IC/JC and report,
