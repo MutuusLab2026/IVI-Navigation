@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("reset", "offer", "offer-manual", "driving", "start", "start-ab", "distance-alert", "icjc", "notification", "destination", "kill", "report")]
+    [ValidateSet("reset", "offer", "offer-manual", "deactivate", "deactivated-confirm", "driving", "start", "start-ab", "distance-alert", "icjc", "notification", "destination", "kill", "report")]
     [string]$Command,
 
     [switch]$Local,
@@ -15,10 +15,36 @@ param(
     [int]$ControlPort = 4176,
 
     [ValidateRange(0, 100)]
-    [double]$AbRatioA = 55.5555555556
+    [double]$AbRatioA = 55.5555555556,
+
+    # deactivate only: policy name shown in the p1 banner title.
+    [string]$PolicyName = "",
+
+    # Touch actions (deactivated-confirm) go to the p1 screen server itself.
+    [ValidateRange(1, 65535)]
+    [int]$PrimaryPort = 4200
 )
 
 $ErrorActionPreference = "Stop"
+
+# p1 touch action: same as touching "확인" on the policy deactivation notice.
+if ($Command -eq "deactivated-confirm") {
+    $uri = "http://127.0.0.1:$PrimaryPort/mock/action/deactivated-confirm"
+    if ($Local) {
+        try {
+            $result = Invoke-RestMethod -Method Post -Uri $uri
+            Write-Host "[IVI DIRECT] destination=local action=$Command state=$($result.state)"
+            exit 0
+        } catch {
+            Write-Host "[IVI DIRECT][ERROR] action=$Command`: $($_.Exception.Message)"
+            exit 1
+        }
+    }
+    Write-Host "[IVI DIRECT] destination=$JetsonDestination action=$Command"
+    & ssh $JetsonDestination "curl --fail --silent --show-error -X POST '$uri'"
+    if ($LASTEXITCODE -ne 0) { throw "IVI Direct touch action $Command failed (ssh exit code $LASTEXITCODE)." }
+    exit 0
+}
 
 # 모든 명령은 Operation Web과 같은 dispatcher 제어 포트(4176)를 사용한다.
 # start는 기능제어 화면(p1), start-ab는 A/B 화면 9대를 대상으로 한다.
@@ -30,7 +56,9 @@ $sends = @(switch ($Command) {
         @{ Port = $ControlPort; Body = @{ event = "ab"; ratio = @{ a = $AbRatioA; b = (100 - $AbRatioA) } } }
     }
     default {
-        if ($Target -eq "a" -or $Target -eq "b") {
+        if ($Command -eq "deactivate" -and $PolicyName.Trim()) {
+            @{ Port = $ControlPort; Body = @{ event = $Command; policyName = $PolicyName.Trim() } }
+        } elseif ($Target -eq "a" -or $Target -eq "b") {
             @{ Port = $ControlPort; Body = @{ event = $Command; variant = $Target } }
         } else {
             @{ Port = $ControlPort; Body = @{ event = $Command } }
@@ -44,7 +72,8 @@ if ($Local) {
         try {
             $uri = "http://127.0.0.1:$($send.Port)/mock/trigger"
             $payload = $send.Body | ConvertTo-Json -Compress
-            $null = Invoke-RestMethod -Method Post -Uri $uri -ContentType "application/json" -Body $payload
+            # UTF-8 bytes: Windows PowerShell 5.1 would send a string body as ISO-8859-1 (non-ASCII policy names).
+            $null = Invoke-RestMethod -Method Post -Uri $uri -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($payload))
             Write-Host "[IVI DIRECT] destination=local port=$($send.Port) body=$payload"
         } catch {
             $failed = $true

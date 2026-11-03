@@ -51,17 +51,25 @@ function ApplyingTypography({ exiting }: { exiting: boolean }) {
   );
 }
 
+// The three Beginner Care Pass features: listed in the activation-complete
+// card and again (titles only) in the policy-deactivated notice.
+export const BEGINNER_CARE_FEATURES = [
+  { title: "급가속 억제", detail: "부드러운 출발로 안전한 주행을 도와줍니다." },
+  { title: "전방 안전거리 확대 안내", detail: "적절한 차간거리를 유지하도록 안전하게 미리 안내합니다." },
+  { title: "IC·JC 경로 사전 안내", detail: "복잡한 분기점도 미리 알려드립니다." },
+] as const;
+
 function AppliedTypography() {
   return (
     <g className="supplied-banner-typography" aria-hidden="true">
       <text className="supplied-banner-title" x="960" y="315" textAnchor="middle">Beginner Care Pass가 적용되었습니다</text>
       <text className="supplied-banner-body" x="960" y="375" textAnchor="middle">이번 주행 동안 아래 기능이 활성화됩니다.</text>
-      <text className="supplied-banner-feature-title" x="640" y="480">급가속 억제</text>
-      <text className="supplied-banner-feature-detail" x="640" y="530">부드러운 출발로 안전한 주행을 도와줍니다.</text>
-      <text className="supplied-banner-feature-title" x="640" y="640">전방 안전거리 확대 안내</text>
-      <text className="supplied-banner-feature-detail" x="640" y="690">적절한 차간거리를 유지하도록 안전하게 미리 안내합니다.</text>
-      <text className="supplied-banner-feature-title" x="640" y="800">IC·JC 경로 사전 안내</text>
-      <text className="supplied-banner-feature-detail" x="640" y="850">복잡한 분기점도 미리 알려드립니다.</text>
+      {BEGINNER_CARE_FEATURES.map((feature, index) => (
+        <g key={feature.title}>
+          <text className="supplied-banner-feature-title" x="640" y={480 + index * 160}>{feature.title}</text>
+          <text className="supplied-banner-feature-detail" x="640" y={530 + index * 160}>{feature.detail}</text>
+        </g>
+      ))}
       <text className="supplied-banner-action" x="960" y="970" textAnchor="middle">확인</text>
     </g>
   );

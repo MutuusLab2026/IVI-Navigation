@@ -14,6 +14,7 @@ const COMMON_EVENTS = Object.freeze([
   "reset",
   "offer",
   "offer-manual",
+  "deactivate",
   "driving",
   "distance-alert",
   "icjc",
@@ -24,7 +25,9 @@ const COMMON_EVENTS = Object.freeze([
 ]);
 const COMMON_EVENT_SET = new Set(COMMON_EVENTS);
 const ALLOWED_EVENTS = new Set(["start", "ab", ...COMMON_EVENTS]);
-const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio"]);
+const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName"]);
+// `deactivate` only: name of the policy Operation Web turned off (banner text).
+const POLICY_NAME_MAX = 120;
 const MAX_BODY_BYTES = 16_384;
 const CORS_ORIGIN = process.env.IVI_DISPATCH_CORS_ORIGIN ?? "*";
 
@@ -138,6 +141,7 @@ async function forwardToInstance(instance, event, extra = undefined) {
       ok: false,
       status: response.status,
       error: payload.error ?? payload.message ?? `HTTP ${response.status}`,
+      ...(payload.state ? { state: payload.state } : {}),
     };
   } catch (error) {
     return {
@@ -198,11 +202,25 @@ function parseTriggerBody(body) {
     throw new HttpError(400, "INVALID_RATIO", '"ratio" is only valid with event "ab"');
   }
 
-  return { event: body.event.trim().toLowerCase(), variant, instance, ratio };
+  let policyName;
+  if (body.policyName !== undefined && body.policyName !== null) {
+    if (body.event.trim().toLowerCase() !== "deactivate") {
+      throw new HttpError(400, "INVALID_REQUEST", '"policyName" is only valid with event "deactivate"');
+    }
+    if (typeof body.policyName !== "string") {
+      throw new HttpError(400, "INVALID_REQUEST", '"policyName" must be a string');
+    }
+    if (body.policyName.trim().length > POLICY_NAME_MAX) {
+      throw new HttpError(400, "INVALID_REQUEST", `"policyName" must be at most ${POLICY_NAME_MAX} characters`);
+    }
+    policyName = body.policyName.trim() || undefined;
+  }
+
+  return { event: body.event.trim().toLowerCase(), variant, instance, ratio, policyName };
 }
 
 async function buildPlan({ body, topology }) {
-  const { event, variant, instance, ratio } = parseTriggerBody(body);
+  const { event, variant, instance, ratio, policyName } = parseTriggerBody(body);
   if (!ALLOWED_EVENTS.has(event)) {
     throw new HttpError(400, "UNSUPPORTED_EVENT", `Unsupported event: ${event}`, {
       supportedEvents: [...ALLOWED_EVENTS],
@@ -309,12 +327,15 @@ async function buildPlan({ body, topology }) {
       skipUnreachable: true,
     };
   }
-  if (event === "offer" || event === "offer-manual" || event === "notification") {
+  // deactivate: Operation Web turned the policy off. p1 accepts it only on the
+  // activated screen (`active`); other states answer 409.
+  if (event === "offer" || event === "offer-manual" || event === "deactivate" || event === "notification") {
     return {
       event,
       internalEvent: event,
       targets: [topology.primary],
       targetLabel: { rule: "primary", instance: topology.primary.id },
+      ...(policyName ? { extra: { policyName } } : {}),
     };
   }
 
@@ -377,7 +398,7 @@ async function handleTrigger({ entry, request, response, topology }) {
         return forwardToInstance(
           target,
           plan.internalEvent,
-          assignment ? { view: assignment.view } : undefined,
+          assignment ? { view: assignment.view } : plan.extra,
         );
       }),
     );
@@ -398,7 +419,11 @@ async function handleTrigger({ entry, request, response, topology }) {
     console.log(
       `[DISPATCH] entry=${entry} event=${plan.event} target=${JSON.stringify(plan.targetLabel)} delivered=${payload.delivered} failed=${payload.failed}${skipped.length ? ` skipped=${skipped.join(",")}` : ""}`,
     );
-    sendJson(response, ok ? 200 : 502, payload);
+    // deactivate: a screen state rejection (409 from p1) is passed on as 409
+    // so the caller can tell "not in the active screen" from a delivery error.
+    const stateRejected =
+      plan.event === "deactivate" && failed.length > 0 && failed.every((result) => result.status === 409);
+    sendJson(response, ok ? 200 : stateRejected ? 409 : 502, stateRejected ? { ...payload, error: "INVALID_STATE" } : payload);
   } catch (error) {
     if (error instanceof HttpError) {
       console.error(`[DISPATCH][REJECT] entry=${entry} code=${error.code} message=${error.message}`);

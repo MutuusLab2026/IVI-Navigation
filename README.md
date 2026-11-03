@@ -111,7 +111,7 @@ npm.cmd run trigger -- notification
 지원 명령:
 
 ```text
-start | start-ab | offer | offer-manual | reset |
+start | start-ab | offer | offer-manual | deactivate | deactivated-confirm | reset |
 notification | destination | kill | report | distance-alert | icjc
 ```
 
@@ -122,7 +122,7 @@ notification | destination | kill | report | distance-alert | icjc
   주행한다. `reset`은 다시 2D 초기 화면으로 돌린다.
 - 공통 이벤트의 기본 대상:
   - `reset`: 전체 (연결되지 않은 화면은 건너뜀)
-  - `offer`, `offer-manual`, `notification`: 기능제어 화면(`p1`)
+  - `offer`, `offer-manual`, `deactivate`, `notification`: 기능제어 화면(`p1`)
   - `distance-alert`, `icjc`, `destination`, `kill`, `report`: 현재 `default`가 아닌 화면
 - Trigger는 정책이나 Feature Flag를 평가하지 않고 IVI Mock Server에 화면 이벤트를
   직접 전달한다. `offer`와 `offer-manual`은 모두 제안 화면만 표시한다.
@@ -159,6 +159,28 @@ reset → offer → 수락 Touch → 적용 중(2초) → 완료 확인 Touch �
 → Safe Default 전환 완료(4초, kill-applied) → 같은 경로로 다시 출발(safe-default-driving)
 → 이후 일반 주행 화면 그대로, `reset`으로만 끝남
 ```
+
+- **정책 비활성화(`deactivate`)**: Web이 배포완료 정책(또는 그 Feature Flag)을 끄면 RC카 연결과
+  상관없이 4176으로 `{"event":"deactivate","policyName":"<정책 이름>"}`을 보낸다(`policyName`은
+  선택, 문자열 120자 이하, Feature Flag 하나를 끈 경우에도 그 Feature가 속한 정책 이름). p1은
+  활성화 화면(`active`)에서만 받아 `deactivated` 상태로 화면 정중앙(960, 540)에 예전 Kill 중지
+  카드 형식의 안내 카드를 띄운다(`PolicyDeactivatedBanner`: 1520 폭, x 200, rx 16, `#1F2123`,
+  아이콘·딤 없음). 문구: 제목 `Beginner Care Pass가 해제되었습니다`(고정) / 본문 `운영 정책
+  변경에 따라 이번 주행부터 아래 기능이 적용되지 않습니다.` / 불릿 3개(활성화 완료 카드와 같은
+  `BEGINNER_CARE_FEATURES`) / 끝줄 `기본 주행 기능은 그대로 이용하실 수 있습니다.` / 왼쪽 아래
+  `확인`(활성화 카드와 같은 파란 28px, 터치 영역 176×70).
+  Web이 보내는 `policyName`은 화면에 나오지 않고 기록용으로만 남는다(검증·SSE·`/health`는 유지).
+  배너는 **자동으로 닫히지 않는다.** `확인` 터치(`POST /mock/action/deactivated-confirm`, 다른
+  상태면 `409`) 또는 `reset`으로만 닫히고, 확인은 Kill 카드 퇴장(0.25초, `hunExitMs`) 뒤
+  reset처럼 `default`(다시 `offer` 가능)로 돌아간다. 배너가 뜰 때 체험권 카드는 사라진다.
+  이름은 서버가 SSE `policy-name` 이벤트(JSON 문자열)로 `deactivated` 직전에 보내고 `/health`의
+  `policyName`에도 남는다(기록용). `deactivate`가 다른 상태로 오면 p1과 dispatcher 모두 `409`로 거부하고
+  화면은 그대로다. `policyName`이 문자열이 아니거나 120자를 넘거나 `deactivate`가 아닌 이벤트에
+  붙으면 dispatcher가 `400`.
+  수동: `.\TRIGGER.cmd deactivate "Beginner Care Pass 1일 체험"`(이름 생략 가능),
+  `scripts\send-ivi-command.ps1 deactivate -Local -PolicyName "..."`. 확인 터치 대신
+  `.\TRIGGER.cmd deactivated-confirm` 또는 `scripts\send-ivi-command.ps1 deactivated-confirm -Local`
+  (dispatcher가 아니라 p1 화면 서버 4200의 터치 액션으로 직접 보낸다).
 
 - `distance-alert`는 14초(`scenario-timing.json` `followingDistanceDisplayMs`), `icjc`는 11.8초
   (`icjcDisplayMs`) 표시 후 주행 화면으로 복귀한다. 거리 알림 표시 시간은 8초 시작 + 표시 시간이

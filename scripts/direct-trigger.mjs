@@ -20,6 +20,8 @@ const allowed = new Set([
   "reset",
   "offer",
   "offer-manual",
+  "deactivate",
+  "deactivated-confirm",
   "distance-alert",
   "icjc",
   "notification",
@@ -36,6 +38,13 @@ const usage = `usage: npm.cmd --silent run trigger -- <command>
   start       시나리오 1 기능제어 주행 시작
   start-ab    시나리오 2 A/B 9대 주행 시작
   offer       p1 체험권 제안
+  deactivate [정책 이름]
+              p1 정책 비활성화(활성화 화면에서만). 배너 제목은
+              "Beginner Care Pass가 해제되었습니다" 고정, 이름은
+              기록용(/health policyName). 배너는 확인까지 남는다.
+  deactivated-confirm
+              p1 정책 비활성화 배너의 "확인" 터치와 같다(배너 → 초기 화면).
+              p1 화면 서버(${topology.primary.port})의 터치 액션으로 직접 보낸다.
   reset       전체 초기화
   notification | kill | report | destination | distance-alert | icjc
 
@@ -44,14 +53,38 @@ const usage = `usage: npm.cmd --silent run trigger -- <command>
 
 const command = process.argv[2]?.trim().toLowerCase();
 const extraArg = process.argv[3]?.trim().toLowerCase();
+// deactivate only: the rest of the arguments is the policy name (as typed).
+const policyName = command === "deactivate" ? process.argv.slice(3).join(" ").trim() : "";
 
 if (!command || !allowed.has(command)) {
   console.error(usage);
   process.exit(1);
 }
-if (extraArg) {
+if (extraArg && command !== "deactivate") {
   console.error(`[IVI TRIGGER][ERROR] ${command} does not take a target.`);
   process.exit(1);
+}
+
+// Touch actions go to the p1 screen server itself, as the screen's own touch
+// does (the dispatcher forwards only /mock/trigger events).
+const touchActionPaths = new Map([
+  ["deactivated-confirm", "/mock/action/deactivated-confirm"],
+]);
+if (touchActionPaths.has(command)) {
+  const endpoint = `http://${host}:${topology.primary.port}${touchActionPaths.get(command)}`;
+  try {
+    const response = await fetch(endpoint, { method: "POST" });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      console.error(`[IVI TRIGGER][ERROR] action=${command} ${endpoint} HTTP ${response.status}: ${payload.error ?? "failed"}${payload.state ? ` (state=${payload.state})` : ""}`);
+      process.exit(1);
+    }
+    console.log(`[IVI TRIGGER][SENT] action=${command} instance=${primaryId} state=${payload.state ?? "?"}`);
+    process.exit(0);
+  } catch (error) {
+    console.error(`[IVI TRIGGER][ERROR] action=${command} ${endpoint} ${error instanceof Error ? error.message : error}`);
+    process.exit(1);
+  }
 }
 
 const sends = [];
@@ -63,6 +96,8 @@ if (command === "start") {
   const aSlots = topology.slots.filter((variant) => variant === "a").length;
   const a = (aSlots / topology.slots.length) * 100;
   sends.push({ port: controlPort, body: { event: "ab", ratio: { a, b: 100 - a } } });
+} else if (command === "deactivate" && policyName) {
+  sends.push({ port: controlPort, body: { event: command, policyName } });
 } else {
   sends.push({ port: controlPort, body: { event: command } });
 }
@@ -70,6 +105,7 @@ if (command === "start") {
 const describe = (body) => {
   if (body.instance) return `event=${body.event} instance=${body.instance}`;
   if (body.event === "ab") return `event=ab ratio=${body.ratio.a}:${body.ratio.b}`;
+  if (body.policyName) return `event=${body.event} policyName=${JSON.stringify(body.policyName)} rule=default`;
   return `event=${body.event} rule=default`;
 };
 
