@@ -20,6 +20,7 @@ import DecorativeTouchLayer, {
 import FollowingDistanceDanger, { type Stage as FollowingStage } from "./FollowingDistanceDanger";
 import GoogleMapLayer from "./GoogleMapLayer";
 import KillFlowCard, { type KillFlowStage } from "./KillFlowCard";
+import PolicyDeactivatedBanner, { POLICY_DEACTIVATED_ACTION_RECT } from "./PolicyDeactivatedBanner";
 import {
   ICJC_DONE_HOLD_MS,
   IcJcDoneCardA,
@@ -54,6 +55,7 @@ type ScenarioState =
   | "activation-applying"
   | "activation-confirmed"
   | "active"
+  | "deactivated"
   | "map-overview"
   | "destination-overview"
   | "driving"
@@ -73,6 +75,7 @@ const scenarioStates = new Set<ScenarioState>([
   "activation-applying",
   "activation-confirmed",
   "active",
+  "deactivated",
   "map-overview",
   "destination-overview",
   "driving",
@@ -91,6 +94,8 @@ const interactionExitDurationMs: Partial<Record<ScenarioState, number>> = {
   "activation-applying": 180,
   "activation-confirmed": 180,
   active: 180,
+  // Policy notice "확인": the Kill card exit (warning-hun-exit) before default.
+  deactivated: scenarioTiming.hunExitMs,
   "driving-report": 200,
 };
 
@@ -285,6 +290,8 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
     events.addEventListener("transient-exit", startTransientExit as EventListener);
     events.addEventListener("view", updateView as EventListener);
     return () => {
+      // The server's `policy-name` event (policy Operation Web turned off) is
+      // not shown: the notice title always names Beginner Care Pass.
       events.removeEventListener("scenario", updateScenario as EventListener);
       events.removeEventListener("transient-exit", startTransientExit as EventListener);
       events.removeEventListener("view", updateView as EventListener);
@@ -386,7 +393,8 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
   const [lastSceneGroup, setLastSceneGroup] = useState<"pre" | "other">("pre");
   const sceneGroup =
     scenario === "default" || scenario === "offer" || scenario === "activation-applying" ||
-    scenario === "activation-confirmed" || scenario === "active"
+    scenario === "activation-confirmed" || scenario === "active" ||
+    scenario === "deactivated"
       ? "pre"
       : "other";
   if (sceneGroup !== lastSceneGroup) {
@@ -428,6 +436,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
           : "home";
   const showDecorativeTouchLayer =
     scenario !== "offer" &&
+    scenario !== "deactivated" &&
     scenario !== "activation-applying" &&
     scenario !== "activation-confirmed" &&
     scenario !== "panel-reference";
@@ -750,9 +759,12 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
 
         {/* The map-icon touch that opened the route overview is removed:
             the demo goes from this active state straight to `driving`. */}
-        {scenario === "active" && (
+        {/* Policy deactivation: the pass card fades out (180 ms) as the
+            notice comes in, so under the notice the screen is already the
+            inactive home screen it returns to. */}
+        {(scenario === "active" || scenario === "deactivated") && (
           <TrialActiveArtwork
-            exiting={interactionExitScenario === "active"}
+            exiting={interactionExitScenario === "active" || scenario === "deactivated"}
           />
         )}
 
@@ -772,6 +784,28 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             stage={killFlowStage}
             exiting={transientExitScenario === "kill-applied"}
           />
+        )}
+
+        {/* Policy deactivation notice: stays until "확인" (or reset); "확인"
+            closes it with the Kill card exit and goes back to default. */}
+        {scenario === "deactivated" && (
+          <>
+            <PolicyDeactivatedBanner exiting={interactionExitScenario === "deactivated"} />
+            <TouchTarget
+              className="policy-off-confirm"
+              label="정책 비활성화 안내 확인"
+              disabled={touchPending}
+              style={{
+                left: `${(POLICY_DEACTIVATED_ACTION_RECT.x / 1920) * 100}%`,
+                top: `${(POLICY_DEACTIVATED_ACTION_RECT.y / 1080) * 100}%`,
+                width: `${(POLICY_DEACTIVATED_ACTION_RECT.width / 1920) * 100}%`,
+                height: `${(POLICY_DEACTIVATED_ACTION_RECT.height / 1080) * 100}%`,
+              }}
+              onActivate={() =>
+                void postTouchAction("/mock/action/deactivated-confirm", "deactivated")
+              }
+            />
+          </>
         )}
 
         {scenario === "safe-default" && (

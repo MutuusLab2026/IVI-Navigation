@@ -94,6 +94,12 @@ const triggerRules = new Map([
   // (/mock/action/notice-stopped → kill-applying → kill-applied →
   // safe-default-driving); those states take no other trigger but reset.
   ["kill", { from: new Set(["destination-overview"]), to: "safe-default" }],
+  // Operation Web turned the deployed policy (or one of its Feature Flags)
+  // off. Only from the activated pre-drive screen (p1 `active`): one notice
+  // banner (`policyName` from the trigger body) that stays until its "확인"
+  // (/mock/action/deactivated-confirm) or reset → default, where `offer` is
+  // accepted again.
+  ["deactivate", { from: "active", to: "deactivated" }],
   ["report", { from: reportReadyStates, to: "driving-report" }],
   ["reset", { from: null, to: "default" }],
 ]);
@@ -106,6 +112,10 @@ let drivingSequenceTimers = [];
 let playbackStopHandled = false;
 let scenarioPhase = "idle";
 let safeDefaultReceived = false;
+// Name of the policy Operation Web turned off (`deactivate` body
+// `policyName`), shown in the p1 notice banner; null → default wording.
+let deactivatedPolicyName = null;
+const POLICY_NAME_MAX = 120;
 // When the current state was entered (ms since epoch), for /health checks.
 let stateSince = Date.now();
 const transientRules = new Map([
@@ -141,6 +151,9 @@ const touchActions = new Map([
   ["/mock/action/report-dismiss", { from: "driving-report", to: "default" }],
   // p1 3D view: the car has come to a full stop for the feature-problem notice.
   ["/mock/action/notice-stopped", { from: "feature-problem-notification", to: "kill-applying" }],
+  // p1 policy deactivation notice "확인": the notice stays until this (or
+  // reset); back to the inactive home screen like reset.
+  ["/mock/action/deactivated-confirm", { from: "deactivated", to: "default" }],
 ]);
 
 const mimeTypes = {
@@ -256,6 +269,25 @@ function scheduleTransientDismiss(state) {
   }, rule.dismissAfterMs);
 }
 
+// Optional `policyName` of `deactivate`: control characters out, spaces
+// collapsed, at most POLICY_NAME_MAX. undefined/null/"" → null (default
+// wording); anything else that is not a string → error.
+function normalizePolicyName(value) {
+  if (value === undefined || value === null) return { name: null };
+  if (typeof value !== "string") return { error: '"policyName" must be a string' };
+  const name = value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (name.length > POLICY_NAME_MAX) {
+    return { error: `"policyName" must be at most ${POLICY_NAME_MAX} characters` };
+  }
+  return { name: name || null };
+}
+
+// The banner reads the name from its own SSE event, sent just before the
+// `deactivated` scenario event (and again to a page that connects meanwhile).
+function policyNameMessage() {
+  return `event: policy-name\ndata: ${JSON.stringify(deactivatedPolicyName ?? "")}\n\n`;
+}
+
 function broadcast(state, cause = "scenario") {
   clearTransientTimers();
   if (currentState !== state) stateSince = Date.now();
@@ -323,6 +355,7 @@ const server = createServer(async (request, response) => {
       scenarioPhase,
       playbackStopped: playbackStopHandled,
       safeDefaultReceived,
+      policyName: deactivatedPolicyName,
       stateSince,
       rcLink: rcLink?.status,
       variant,
@@ -351,6 +384,7 @@ const server = createServer(async (request, response) => {
       Connection: "keep-alive",
     });
     clients.add(response);
+    if (currentState === "deactivated") response.write(policyNameMessage());
     response.write(`event: scenario\ndata: ${currentState}\n\n`);
     response.write(`event: view\ndata: ${currentView}\n\n`);
     request.on("close", () => clients.delete(response));
@@ -367,6 +401,11 @@ const server = createServer(async (request, response) => {
           error: 'view must be "2d" or "3d"',
           instance: instanceId,
         });
+        return;
+      }
+      const policyName = eventName === "deactivate" ? normalizePolicyName(payload.policyName) : { name: null };
+      if (policyName.error) {
+        sendJson(response, 400, { error: policyName.error, instance: instanceId });
         return;
       }
       const rule = triggerRules.get(eventName);
@@ -419,11 +458,15 @@ const server = createServer(async (request, response) => {
       // dispatcher의 동적 A/B 배정은 start와 함께 view를 보내 슬롯 variant 대신 그 view를 쓴다.
       if (eventName === "start" || eventName === "driving") setView(requestedView || activatedView);
       if (eventName === "reset") setView(initialView);
+      if (eventName === "deactivate") {
+        deactivatedPolicyName = policyName.name;
+        for (const client of clients) client.write(policyNameMessage());
+      }
       broadcast(rule.to, `operator-${eventName}`);
       if (eventName === "driving" || eventName === "start") {
         scheduleDrivingSequence();
       }
-      console.log(`[IVI MOCK] applied trigger instance=${instanceId} event=${eventName} from=${caller} state=${currentState}`);
+      console.log(`[IVI MOCK] applied trigger instance=${instanceId} event=${eventName} from=${caller} state=${currentState}${eventName === "deactivate" ? ` policyName=${JSON.stringify(deactivatedPolicyName)}` : ""}`);
       sendJson(response, 200, { status: "ok", state: currentState });
     } catch {
       sendJson(response, 400, { error: "Invalid JSON payload" });
@@ -462,6 +505,7 @@ const server = createServer(async (request, response) => {
     scenarioPhase = action.to;
     if (url.pathname === "/mock/action/open-navigation") scenarioPhase = "map-ready";
     if (url.pathname === "/mock/action/report-dismiss") scenarioPhase = "complete";
+    if (url.pathname === "/mock/action/deactivated-confirm") scenarioPhase = "idle";
     if (url.pathname === "/mock/action/notice-stopped") clearDrivingSequenceTimers();
     broadcast(action.to, `touch-${url.pathname.split("/").at(-1)}`);
     if (url.pathname === "/mock/action/trial-accept") scheduleActivationApplied();

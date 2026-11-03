@@ -1888,6 +1888,66 @@ body,
   }
 }
 
+/* Policy deactivation notice on p1 (PolicyDeactivatedBanner): the legacy
+   Kill "기능 중지" card (.safe-default-hun: 1520 wide at x 200, rx 16,
+   #1F2123, title 42/600 #F1F0F4, body 28 #C7C7C7, last line 24) centred on
+   the whole screen (960, 540), three feature bullets, "확인" in the
+   activation card's blue (.supplied-banner-action). No icon, no dim. Same
+   enter/exit as the Kill card (warning-hun-enter / warning-hun-exit). */
+.policy-off-hun {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.policy-off-hun__card {
+  transform-box: fill-box;
+  transform-origin: top;
+  animation: warning-hun-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.policy-off-hun__card--exit {
+  animation: warning-hun-exit 250ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.policy-off-hun text {
+  font-family: Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  font-style: normal;
+}
+
+.policy-off-hun__title {
+  fill: #f1f0f4;
+  font-size: 42px;
+  font-weight: 600;
+}
+
+.policy-off-hun__body {
+  fill: #c7c7c7;
+  font-size: 28px;
+  font-weight: 400;
+}
+
+.policy-off-hun__secondary {
+  fill: #c7c7c7;
+  font-size: 24px;
+  font-weight: 400;
+}
+
+.policy-off-hun .supplied-banner-action {
+  font-size: 28px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .policy-off-hun__card,
+  .policy-off-hun__card--exit {
+    animation-duration: 1ms;
+  }
+}
+
 /* Top-left turn banner drawn in code (RouteBanner): one banner for the whole
    drive, fixed font sizes; only its contents change. */
 .route-banner {
