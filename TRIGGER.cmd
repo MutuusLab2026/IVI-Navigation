@@ -2,20 +2,26 @@
 setlocal
 pushd "%~dp0"
 
-if "%~1"=="" (
-  echo Usage: TRIGGER.cmd ^<command^>
-  echo   start       시나리오 1 기능제어 주행 시작
-  echo   start-ab    시나리오 2 A/B 9대 주행 시작
-  echo   offer       p1 체험권 제안
-  echo   deactivate ["정책 이름"]  p1 정책 비활성화^(활성화 화면에서만, 이름은 기록용^)
-  echo   deactivated-confirm       p1 정책 비활성화 배너 "확인" 터치^(초기 화면으로^)
-  echo   reset       전체 초기화
-  echo   notification ^| kill ^| report ^| destination ^| distance-alert ^| icjc
-  popd
-  exit /b 1
-)
+rem Keep this file ASCII and keep the usage text out of any ( ... ) block.
+rem cmd parses .cmd files with the console code page (CP949 on Korean
+rem Windows): UTF-8 Korean bytes there swallowed a ^ escape, closed the block
+rem early and skipped the trigger. chcp 65001 is not a fix either: cmd then
+rem mis-splits UTF-8 lines. Korean help: node scripts/direct-trigger.mjs
+if "%~1"=="" goto :usage
 
 node scripts/direct-trigger.mjs %*
 set "IVI_EXIT=%ERRORLEVEL%"
 popd
 exit /b %IVI_EXIT%
+
+:usage
+echo Usage: TRIGGER.cmd ^<command^>
+echo   start                scenario 1: start driving on p1 - feature control
+echo   start-ab             scenario 2: start A/B driving on the 9 screens
+echo   offer                p1 trial pass offer
+echo   deactivate NAME      p1 policy deactivated banner - active screen only, NAME is optional
+echo   deactivated-confirm  p1 deactivated banner OK touch - back to the initial screen
+echo   reset                reset all screens
+echo   notification ^| kill ^| report ^| destination ^| distance-alert ^| icjc
+popd
+exit /b 1
