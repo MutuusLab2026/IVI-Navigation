@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("reset", "offer", "offer-manual", "driving", "start", "a", "b", "ab", "distance-alert", "icjc", "notification", "destination", "kill", "report")]
+    [ValidateSet("reset", "offer", "offer-manual", "driving", "start", "start-ab", "distance-alert", "icjc", "notification", "destination", "kill", "report")]
     [string]$Command,
 
     [switch]$Local,
@@ -12,36 +12,22 @@ param(
     [string]$JetsonDestination = "user@192.168.219.100",
 
     [ValidateRange(1, 65535)]
-    [int]$PortA = 4174,
+    [int]$ControlPort = 4176,
 
-    [ValidateRange(1, 65535)]
-    [int]$PortB = 4175,
-
-    [ValidateRange(1, 65535)]
-    [int]$ControlPort = 4176
+    [ValidateRange(0, 100)]
+    [double]$AbRatioA = 55.5555555556
 )
 
 $ErrorActionPreference = "Stop"
 
-# a/b/ab는 Operation Web과 같은 외부 entry(4174/4175)를 시험한다.
-# start와 공통 시나리오 이벤트는 dispatcher 제어 포트(4176)로 보내 대상(variant)을 지정한다.
+# 모든 명령은 Operation Web과 같은 dispatcher 제어 포트(4176)를 사용한다.
+# start는 기능제어 화면(p1), start-ab는 A/B 화면 9대를 대상으로 한다.
 $sends = @(switch ($Command) {
-    "a" { @{ Port = $PortA; Body = @{ event = "a" } } }
-    "b" { @{ Port = $PortB; Body = @{ event = "b" } } }
-    "ab" {
-        @{ Port = $PortA; Body = @{ event = "a" } }
-        @{ Port = $PortB; Body = @{ event = "b" } }
-    }
     "start" {
-        if ($Target -eq "default") {
-            throw "start requires -Target a, b, or all."
-        }
-        if ($Target -eq "all") {
-            @{ Port = $ControlPort; Body = @{ event = "start"; variant = "a" } }
-            @{ Port = $ControlPort; Body = @{ event = "start"; variant = "b" } }
-        } else {
-            @{ Port = $ControlPort; Body = @{ event = "start"; variant = $Target } }
-        }
+        @{ Port = $ControlPort; Body = @{ event = "driving"; instance = "p1" } }
+    }
+    "start-ab" {
+        @{ Port = $ControlPort; Body = @{ event = "ab"; ratio = @{ a = $AbRatioA; b = (100 - $AbRatioA) } } }
     }
     default {
         if ($Target -eq "a" -or $Target -eq "b") {

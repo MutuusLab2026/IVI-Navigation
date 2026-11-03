@@ -54,14 +54,8 @@ export function loadTopology(file = process.env.IVI_TOPOLOGY || DEFAULT_TOPOLOGY
   const screenHost = toText(raw.screen?.host ?? "127.0.0.1", "screen.host");
   const screenBindHost = toText(raw.screen?.bindHost ?? "0.0.0.0", "screen.bindHost");
   const dispatcherHost = toText(raw.dispatcher?.host ?? "0.0.0.0", "dispatcher.host");
-  const aEntryPort = toPort(raw.dispatcher?.aEntryPort ?? 4174, "dispatcher.aEntryPort");
-  const bEntryPort = toPort(raw.dispatcher?.bEntryPort ?? 4175, "dispatcher.bEntryPort");
   const controlPort = toPort(raw.dispatcher?.controlPort ?? 4176, "dispatcher.controlPort");
-
-  const dispatcherPorts = [aEntryPort, bEntryPort, controlPort];
-  if (new Set(dispatcherPorts).size !== dispatcherPorts.length) {
-    fail("dispatcher.aEntryPort, bEntryPort and controlPort must be distinct");
-  }
+  const dispatcherPorts = [controlPort];
 
   // A/B 테스트 화면. 초기 view는 항상 2d이고, start에서 activatedView로 바뀐다.
   const instances = raw.slots.map((variant, index) => ({
@@ -135,7 +129,7 @@ export function loadTopology(file = process.env.IVI_TOPOLOGY || DEFAULT_TOPOLOGY
     slots: Object.freeze([...raw.slots]),
     basePort,
     screen: Object.freeze({ host: screenHost, bindHost: screenBindHost }),
-    dispatcher: Object.freeze({ host: dispatcherHost, aEntryPort, bEntryPort, controlPort }),
+    dispatcher: Object.freeze({ host: dispatcherHost, controlPort }),
     instances: Object.freeze(instances),
     primary,
     all: Object.freeze(all),

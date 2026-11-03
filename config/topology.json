@@ -1,8 +1,6 @@
 {
   "dispatcher": {
     "host": "0.0.0.0",
-    "aEntryPort": 4174,
-    "bEntryPort": 4175,
     "controlPort": 4176
   },
   "screen": {

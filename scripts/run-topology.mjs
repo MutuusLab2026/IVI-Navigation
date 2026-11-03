@@ -89,9 +89,7 @@ for (const instance of selected) {
   start(instance.id, ["server/mock-server.mjs"], env);
 }
 
-console.log(
-  `[IVI] dispatcher entries: a=${topology.dispatcher.aEntryPort} b=${topology.dispatcher.bEntryPort} control=${topology.dispatcher.controlPort}`,
-);
+console.log(`[IVI] dispatcher control=${topology.dispatcher.controlPort}`);
 console.log(`[IVI] view: http://127.0.0.1:${topology.dispatcher.controlPort}`);
 for (const instance of topology.all) {
   const state = selected.some((selectedInstance) => selectedInstance.id === instance.id)
