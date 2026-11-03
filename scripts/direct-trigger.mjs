@@ -12,11 +12,10 @@ const toPort = (value, label) => {
   return port;
 };
 
-const ports = {
-  a: toPort(process.env.IVI_A_PORT ?? topology.dispatcher.aEntryPort, "IVI_A_PORT"),
-  b: toPort(process.env.IVI_B_PORT ?? topology.dispatcher.bEntryPort, "IVI_B_PORT"),
-  control: toPort(process.env.IVI_CONTROL_PORT ?? topology.dispatcher.controlPort, "IVI_CONTROL_PORT"),
-};
+const controlPort = toPort(
+  process.env.IVI_CONTROL_PORT ?? topology.dispatcher.controlPort,
+  "IVI_CONTROL_PORT",
+);
 const allowed = new Set([
   "reset",
   "offer",
@@ -40,7 +39,7 @@ const usage = `usage: npm.cmd --silent run trigger -- <command>
   reset       전체 초기화
   notification | kill | report | destination | distance-alert | icjc
 
-  ports  = A entry ${ports.a}, B entry ${ports.b}, control ${ports.control}
+  port   = control ${controlPort}
   host   = ${host} (IVI_DISPATCH_HOST)`;
 
 const command = process.argv[2]?.trim().toLowerCase();
@@ -58,18 +57,19 @@ if (extraArg) {
 const sends = [];
 if (command === "start") {
   // 시나리오 1: 기능제어 화면(p1)만 주행 시작
-  sends.push({ port: ports.control, body: { event: "driving", instance: primaryId } });
+  sends.push({ port: controlPort, body: { event: "driving", instance: primaryId } });
 } else if (command === "start-ab") {
-  // 시나리오 2: Web과 같은 a/b entry로 A/B 9대를 동시에 시작
-  sends.push({ port: ports.a, body: { event: "a" } });
-  sends.push({ port: ports.b, body: { event: "b" } });
+  // 시나리오 2: Web과 같은 4176 단일 경로로 기본 A/B 비율을 전달한다.
+  const aSlots = topology.slots.filter((variant) => variant === "a").length;
+  const a = (aSlots / topology.slots.length) * 100;
+  sends.push({ port: controlPort, body: { event: "ab", ratio: { a, b: 100 - a } } });
 } else {
-  sends.push({ port: ports.control, body: { event: command } });
+  sends.push({ port: controlPort, body: { event: command } });
 }
 
 const describe = (body) => {
   if (body.instance) return `event=${body.event} instance=${body.instance}`;
-  if (body.event === "a" || body.event === "b") return `event=${body.event} variant=${body.event}`;
+  if (body.event === "ab") return `event=ab ratio=${body.ratio.a}:${body.ratio.b}`;
   return `event=${body.event} rule=default`;
 };
 

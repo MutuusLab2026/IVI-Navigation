@@ -56,7 +56,7 @@ const initialView =
 let currentView = initialView;
 const instanceId = runtimeInstance?.id ?? (process.env.IVI_INSTANCE?.trim() || variant);
 // 화면 프로세스는 한 인스턴스만 담당한다. 포트는 topology에서 나오며 IVI_MOCK_PORT로 덮어쓸 수 있다.
-const defaultPort = runtimeInstance?.port ?? (variant === "a" ? 4174 : 4175);
+const defaultPort = runtimeInstance?.port ?? 4200;
 // Like the RC car server: reachable from other devices on the same network, so
 // the Operation Web (browser on any PC) can send the variant trigger.
 const host = process.env.IVI_MOCK_HOST ?? runtimeTopology?.screen.bindHost ?? "0.0.0.0";
@@ -83,8 +83,7 @@ const triggerRules = new Map([
   ["offer", { from: "default", to: "offer" }],
   ["offer-manual", { from: "default", to: "offer" }],
   ["driving", { from: null, to: "driving" }],
-  // dispatcher가 Operation Web의 a/b를 start로 변환해 보낸다. 화면은 자기 variant를
-  // 이미 알고 있으므로 이벤트에 variant를 싣지 않는다.
+  // dispatcher가 통합 A/B 요청을 화면별 start로 변환해 보낸다. 외부 A/B 포트는 따로 열지 않는다.
   ["start", { from: new Set(["default", "safe-default", "destination-overview"]), to: "driving" }],
   ["distance-alert", { from: preNoticeDrivingStates, to: "following-distance-alert" }],
   ["icjc", { from: preNoticeDrivingStates, to: "icjc-approach" }],

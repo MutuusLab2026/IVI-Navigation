@@ -5,12 +5,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { instancesByVariant, loadTopology, VARIANTS } from "./topology.mjs";
 
-// Operation Web은 지금처럼 4174(A entry)와 4175(B entry)로만 보낸다.
-// 이 서버가 그 요청을 받아 topology의 화면 인스턴스로 나눠 보낸다.
-//  - 4174: {"event":"a"} -> a 슬롯 전체, 그 밖의 a/b는 409
-//  - 4175: {"event":"b"} -> b 슬롯 전체, 그 밖의 a/b는 409
-//  - 4176: CLI용 제어 포트. start/variant/instance 지정을 받는다.
-// 화면 서버는 a/b를 받지 않고 start와 시나리오 이벤트만 받는다.
+// Operation Web과 수동 Trigger는 4176 단일 진입점을 사용한다.
+//  - 기능제어: primary(4200)로 시나리오 이벤트를 전달한다.
+//  - A/B: {"event":"ab","ratio":{"a":..,"b":..}}를 받아 4201~4209에
+//    2D(A)/3D(B) 화면을 배정한 뒤 내부 start 이벤트를 전달한다.
 
 const COMMON_EVENTS = Object.freeze([
   "reset",
@@ -25,7 +23,7 @@ const COMMON_EVENTS = Object.freeze([
   "report",
 ]);
 const COMMON_EVENT_SET = new Set(COMMON_EVENTS);
-const ALLOWED_EVENTS = new Set(["start", "ab", "a", "b", ...COMMON_EVENTS]);
+const ALLOWED_EVENTS = new Set(["start", "ab", ...COMMON_EVENTS]);
 const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio"]);
 const MAX_BODY_BYTES = 16_384;
 const CORS_ORIGIN = process.env.IVI_DISPATCH_CORS_ORIGIN ?? "*";
@@ -154,7 +152,7 @@ async function forwardToInstance(instance, event, extra = undefined) {
   }
 }
 
-function parseTriggerBody({ entry, body }) {
+function parseTriggerBody(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new HttpError(400, "INVALID_REQUEST", "Body must be a JSON object");
   }
@@ -164,10 +162,6 @@ function parseTriggerBody({ entry, body }) {
   const unknownField = Object.keys(body).find((key) => !ALLOWED_FIELDS.has(key));
   if (unknownField) {
     throw new HttpError(400, "INVALID_REQUEST", `Unknown field: ${unknownField}`);
-  }
-  // 외부 entry(4174/4175)는 Operation Web이 쓰는 {"event":"..."} 계약을 그대로 유지한다.
-  if (entry !== "control" && Object.keys(body).some((key) => key !== "event")) {
-    throw new HttpError(400, "INVALID_REQUEST", 'This entry accepts only {"event":"<event>"}');
   }
   if (body.variant !== undefined && typeof body.variant !== "string") {
     throw new HttpError(400, "INVALID_REQUEST", '"variant" must be a string');
@@ -207,8 +201,8 @@ function parseTriggerBody({ entry, body }) {
   return { event: body.event.trim().toLowerCase(), variant, instance, ratio };
 }
 
-async function buildPlan({ entry, body, topology }) {
-  const { event, variant, instance, ratio } = parseTriggerBody({ entry, body });
+async function buildPlan({ body, topology }) {
+  const { event, variant, instance, ratio } = parseTriggerBody(body);
   if (!ALLOWED_EVENTS.has(event)) {
     throw new HttpError(400, "UNSUPPORTED_EVENT", `Unsupported event: ${event}`, {
       supportedEvents: [...ALLOWED_EVENTS],
@@ -239,9 +233,6 @@ async function buildPlan({ entry, body, topology }) {
   };
 
   if (event === "ab") {
-    if (entry !== "control") {
-      throw new HttpError(409, "WRONG_ENTRY", 'Use the control port (4176) for event "ab"');
-    }
     if (!ratio) {
       throw new HttpError(400, "RATIO_REQUIRED", 'event "ab" requires {"ratio":{"a":..,"b":..}}');
     }
@@ -288,33 +279,6 @@ async function buildPlan({ entry, body, topology }) {
       };
     }
     throw new HttpError(400, "TARGET_REQUIRED", "start requires variant or instance");
-  }
-
-  if (event === "a" || event === "b") {
-    if (entry !== "control" && entry !== event) {
-      throw new HttpError(
-        409,
-        "WRONG_ENTRY",
-        `This is the ${entry.toUpperCase()} entry; send "${entry}" or a scenario event.`,
-        { acceptedEvent: entry, receivedEvent: event },
-      );
-    }
-    if (instance) {
-      throw new HttpError(
-        400,
-        "INVALID_TARGET",
-        "a/b start the whole variant group; use start with instance for one screen",
-      );
-    }
-    if (variant && variant !== event) {
-      throw new HttpError(400, "INVALID_TARGET", `a/b cannot target variant ${variant}`);
-    }
-    return {
-      event,
-      internalEvent: "start",
-      targets: variantTargets(event),
-      targetLabel: { variant: event },
-    };
   }
 
   // 공통 시나리오 이벤트
@@ -387,7 +351,7 @@ async function handleTrigger({ entry, request, response, topology }) {
   }
 
   try {
-    const plan = await buildPlan({ entry, body, topology });
+    const plan = await buildPlan({ body, topology });
     let skipped = [];
     let targets = plan.targets;
 
@@ -624,11 +588,7 @@ async function handleRequest({ entry, request, response, topology }) {
 }
 
 export function createDispatcher({ topology = loadTopology() } = {}) {
-  const entries = [
-    { entry: "a", port: topology.dispatcher.aEntryPort },
-    { entry: "b", port: topology.dispatcher.bEntryPort },
-    { entry: "control", port: topology.dispatcher.controlPort },
-  ];
+  const entries = [{ entry: "control", port: topology.dispatcher.controlPort }];
   const servers = entries.map(({ entry, port }) => {
     const server = http.createServer((request, response) => {
       void handleRequest({ entry, request, response, topology }).catch((error) => {
