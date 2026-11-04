@@ -80,6 +80,11 @@ body,
   user-select: none;
 }
 
+/* Map renderer v2 draws its own puck (low on the screen, app/map/map2dView.ts). */
+.drive-3d-stage[data-map-renderer="v2"] .drive-2d-puck {
+  display: none;
+}
+
 .scene-layer {
   position: absolute;
   inset: 0;
@@ -631,48 +636,9 @@ body,
   font-weight: 400;
 }
 
-.icjc-guidance__toast {
-  fill: #f1f0f4;
-  font-size: 28px;
-  font-weight: 500;
-}
-
 /* IC pass-complete toast drawn in code (the artwork's own toast is cut off). */
 .icjc-guidance__source--no-toast {
   clip-path: inset(0 0 calc(100% - 560 / 1080 * 100%) 0);
-}
-
-.icjc-guidance__done {
-  animation: icjc-done-enter 260ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-
-.icjc-guidance__done-card {
-  fill: #242c32;
-  stroke: #3a434b;
-  stroke-width: 1.5;
-}
-
-.icjc-guidance__done-badge {
-  fill: #1fa463;
-}
-
-.icjc-guidance__done-check {
-  fill: none;
-  stroke: #ffffff;
-  stroke-width: 4.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-@keyframes icjc-done-enter {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .google-map-layer {
@@ -1123,6 +1089,14 @@ body,
   background: linear-gradient(to bottom, rgba(236, 238, 242, 0.95), rgba(236, 238, 242, 0));
 }
 
+/* Map renderer v2 (render method v2): an even light atmosphere over the
+   whole map, a little stronger toward the top (config/map-v2.json haze;
+   2026-11-04 lighter: top 0.3 -> 0.2, middle 0.14 -> 0.1). */
+.drive-3d-haze--v2 {
+  height: 100%;
+  background: linear-gradient(to bottom, rgba(236, 242, 248, 0.2) 0%, rgba(236, 242, 248, 0.1) 45%, rgba(236, 242, 248, 0.07) 100%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .drive-3d-stage {
     transition-duration: 1ms;
@@ -1198,13 +1172,6 @@ body,
     hun-card-pulse 1.2s ease-in-out 340ms infinite;
 }
 
-.hun-card--dock-right {
-  right: calc(18 * var(--u));
-  bottom: calc(145 * var(--u));
-  width: calc(680 * var(--u));
-  transform-origin: right bottom;
-}
-
 .hun-card--dock-left {
   left: calc(117 * var(--u));
   top: calc(137 * var(--u));
@@ -1217,10 +1184,6 @@ body,
   top: calc(340 * var(--u));
   width: calc(1160 * var(--u));
   transform-origin: center top;
-}
-
-.hun-card.hun-card--exit {
-  animation: hun-card-exit 250ms cubic-bezier(0.4, 0, 1, 1) both;
 }
 
 .hun-card__head {
@@ -1262,13 +1225,6 @@ body,
   min-width: 0;
 }
 
-.hun-card__tag {
-  color: var(--accent);
-  font-size: calc(20 * var(--u));
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
 .hun-card__title {
   font-size: calc(33 * var(--u));
   font-weight: 700;
@@ -1299,11 +1255,6 @@ body,
   text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.hun-card__value-label {
-  color: #9aa0a6;
-  font-size: calc(18 * var(--u));
 }
 
 .hun-card__note {
@@ -1371,11 +1322,6 @@ body,
 .hun-step span {
   font-size: calc(24 * var(--u));
   font-weight: 700;
-}
-
-.hun-step small {
-  font-size: calc(16 * var(--u));
-  opacity: 0.85;
 }
 
 .hun-step--active {
@@ -1463,9 +1409,9 @@ body,
   }
 }
 
-/* B (Beginner Care) following-distance card and screen effects. Only on the
-   A/B slots in 3D (App: /^s\d+$/ instance + 3d view); A screens and p1 keep
-   the original .hun-card above. 1920 design pixels via --u. */
+/* B (Beginner Care) following-distance card and screen effects. On every 3D
+   screen: the B slots and p1 (App: 3d view). A screens keep their own card;
+   the original .hun-card above is no longer shown. 1920 design pixels via --u. */
 
 /* Dock wrapper: original anchor (right 18 / bottom 145), width 680 -> 744
    (grows left). It carries enter/exit so the danger glow moves with the card. */
@@ -1990,19 +1936,14 @@ body,
   font-weight: 500;
 }
 
-.route-banner__instruction {
-  fill: #c7d6e5 !important;
-  font-size: 22px;
-  font-weight: 400;
-}
-
 .route-banner__next {
   font-size: 28px;
   font-weight: 400;
 }
 
-/* ---- IC/JC guidance on the A/B screens (s01~s09). p1 keeps the blue IC
-   banner (RouteBanner tone="icjc") and IcJcDoneToast unchanged. ---- */
+/* ---- IC/JC guidance: A on the A screen (2D A slot), B on the B screens and
+   p1 (B design since 2026-11-03; the original blue p1 IC banner and pass
+   toast were removed 2026-11-04). ---- */
 
 /* A (J1): third line of the plain route banner, A type scale. */
 .route-banner__hint {

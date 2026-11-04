@@ -94,6 +94,30 @@ export function afterExitWidening(distanceMeters: number) {
 // Lateral offset from the ego lane centre to the middle of the shoulder.
 export const pullOverOffsetMeters = drive3d.lanes.widthMeters / 2 + drive3d.afterExit.shoulderMeters / 2;
 
+// Home screen stop (drive-3d.json homeStop): the car waits on the shoulder
+// right of the lane-change target lane (lane 4), the lead car on the shoulder
+// ahead. Lateral offset from the ego lane centre to that shoulder.
+export const homeStopOffsetMeters =
+  (drive3d.laneChange.toLane - drive3d.lanes.egoLane) * drive3d.lanes.widthMeters +
+  drive3d.lanes.widthMeters / 2 + drive3d.homeStop.shoulderMeters / 2;
+
+// How far the drawn car is ahead of the scenario distance `seconds` after the
+// drive starts: parked cruise x accel / 2 ahead, then an even acceleration
+// from standstill joins the scenario profile (cruise from 0 s) exactly at
+// accelSeconds (same position and speed). 0 afterwards.
+export function homeAheadMeters(seconds: number) {
+  const ta = drive3d.homeStop.accelSeconds;
+  const v = drive3d.speed.cruiseKmh / 3.6;
+  const u = Math.min(ta, Math.max(0, seconds));
+  return v * (ta - u) * (ta - u) / (2 * ta);
+}
+
+// Lateral pull-out from the home shoulder (m right of the lane centre) for a
+// [start, duration] pair (homeStop.egoMerge / leadMerge).
+export function homePullMeters(seconds: number, merge: number[]) {
+  return homeStopOffsetMeters * (1 - smoothStep((seconds - merge[0]) / merge[1]));
+}
+
 // Traffic (on the highway) fades out once the ego has taken the exit.
 export function trafficVisibilityAfterExit(distanceMeters: number, takeExit: boolean) {
   if (!takeExit) return 1;
@@ -165,7 +189,7 @@ export function buildGuidance3d(
 
 // Banner values once the IC/JC guidance has finished ("passed"). The IC/JC
 // stages run on display time and end a little before the car reaches the
-// split, so the first guidance segment (the IC itself, "170 m 판교 IC") would
+// split, so the first guidance segment (the IC itself, "170 m 판교IC") would
 // otherwise stay on the banner after the pass-complete card. Skip to the next
 // segment, with its distance measured from the car (continuous with what
 // buildGuidance3d shows after the split). No-op for other guidance data.

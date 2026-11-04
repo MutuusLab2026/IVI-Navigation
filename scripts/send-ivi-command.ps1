@@ -27,7 +27,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# p1 touch action: same as touching "확인" on the policy deactivation notice.
+# p1 touch action: same as touching the OK button on the policy deactivation notice.
 if ($Command -eq "deactivated-confirm") {
     $uri = "http://127.0.0.1:$PrimaryPort/mock/action/deactivated-confirm"
     if ($Local) {
@@ -46,8 +46,8 @@ if ($Command -eq "deactivated-confirm") {
     exit 0
 }
 
-# 모든 명령은 Operation Web과 같은 dispatcher 제어 포트(4176)를 사용한다.
-# start는 기능제어 화면(p1), start-ab는 A/B 화면 9대를 대상으로 한다.
+# Every command goes to the dispatcher control port (4176), the same port Operation Web uses.
+# start targets the feature control screen (p1); start-ab targets the 9 A/B screens.
 $sends = @(switch ($Command) {
     "start" {
         @{ Port = $ControlPort; Body = @{ event = "driving"; instance = "p1" } }
