@@ -1,0 +1,11 @@
+Car models by Quaternius - CC0 1.0 Universal (public domain dedication).
+No attribution required; credited here for traceability.
+
+Pack: Quaternius "Cars Pack" (https://quaternius.com/packs/cars.html), files as published on Poly Pizza:
+  car_Cz6yDaUcM9.glb    sedan (fastback)     https://poly.pizza/m/Cz6yDaUcM9   2,954 tris
+  suv_xsMtZhBkxL.glb    SUV (roof rails)     https://poly.pizza/m/xsMtZhBkxL   3,294 tris  (also the ego car)
+  truck_cXw6oiFtZ8.glb  box truck (cab-over) https://poly.pizza/m/cXw6oiFtZ8   7,474 tris
+
+License text: https://creativecommons.org/publicdomain/zero/1.0/
+Used by the M-mode 3D map (app/map/carModels.ts): geometry only, materials replaced by
+white clay / graphite vertex colours. The bus is procedural (no model file).

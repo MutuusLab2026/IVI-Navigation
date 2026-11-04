@@ -1,0 +1,284 @@
+{
+  "note": "M-mode map renderer v2 (app/map/*). Drawn when drive-3d.json mapRenderer is \"v2\" (URL ?map=v1|v2 overrides). Style values from the approved lab lookdev (_workspace/ivi-map 05_engineer_lookdev2d/3d_m.md, 07_engineer_render_method_m.md). Metres unless noted.",
+  "laneWidthMeters": 3.41,
+  "chunkMeters": {
+    "screen": 300,
+    "wall": 600
+  },
+  "chunkMeters2d": {
+    "note": "2D map: the whole screen is one flat view of ~1.7 x 0.8 km, so big chunks (2 columns across the world) keep draw calls low",
+    "screen": 900,
+    "wall": 900
+  },
+  "visibleMeters": {
+    "3d": {
+      "side": 900,
+      "ahead": 1000,
+      "wallSide": 700,
+      "wallAhead": 750
+    },
+    "2d": {
+      "note": "screen extent around the puck at the 2D scale (+-864 m across, ~660 m ahead, ~100 m behind); chunk centres get half a chunk extra",
+      "side": 870,
+      "ahead": 700,
+      "behind": 150,
+      "wallSide": 870,
+      "wallAhead": 700,
+      "wallBehind": 150
+    }
+  },
+  "wall": {
+    "minBuildingAreaM2": 250,
+    "treeStepMeters": 18,
+    "vergeStepMeters": 12,
+    "streetTreeStepMeters": 16
+  },
+  "trees": {
+    "enabled": true,
+    "stepMeters": 13,
+    "vergeStepMeters": 8,
+    "streetTreeStepMeters": 9,
+    "maxFromRouteMeters": 320,
+    "seed": 77
+  },
+  "colors3d": {
+    "skyTop": "#DAF2FE",
+    "horizon": "#F3F8FB",
+    "fog": "#F3F8FB",
+    "ground": "#D1DBE1",
+    "sidewalk": "#E1E7EB",
+    "park": "#C3E4CC",
+    "forest": "#B7DDC2",
+    "golf": "#C6E8CF",
+    "riverbank": "#C9E6D1",
+    "school": "#DCE2E6",
+    "water": "#A6D4EA",
+    "asphalt": "#8E97A4",
+    "arterial": "#959EAA",
+    "collector": "#9BA3AE",
+    "local": "#A1A9B3",
+    "estate": "#A7AEB7",
+    "white": "#F2F4F6",
+    "yellow": "#E6CF4C",
+    "median": "#CFDFDF",
+    "wallTop": "#F3F6F8",
+    "wallSide": "#D6DEE5",
+    "concrete": "#D3DBE2",
+    "bldTop": "#FEFEFE",
+    "bldSide": "#E1EAF1",
+    "bldSideDark": "#CCD6E0",
+    "tree": "#B6DDBF",
+    "treeTints": [
+      "#B4DBBE",
+      "#C3E3CA",
+      "#ABD5B6"
+    ],
+    "trunk": "#B9C2C9",
+    "underShadow": "#1D2833",
+    "underShadowOpacity": 0.16
+  },
+  "colors2d": {
+    "land": "#F6F4F4",
+    "park": "#C2F0D4",
+    "forest": "#C5F0D6",
+    "golf": "#ADE6C6",
+    "riverbank": "#C2F0D4",
+    "school": "#EFECE6",
+    "water": "#90D9ED",
+    "bldFill": "#E7E8EB",
+    "bldLine": "#D6DAE2",
+    "localFill": "#FFFFFF",
+    "localCase": "#D5DCE3",
+    "estateFill": "#FFFFFF",
+    "estateCase": "#E0E4E9",
+    "majorFill": "#D7E0E5",
+    "majorCase": "#C4CED6",
+    "hwFill": "#8AA4BE",
+    "hwCase": "#6F90B1"
+  },
+  "map2dCasingPx": 1,
+  "map2dGapFillMeters": 5,
+  "fog3d": {
+    "density": 0.0021
+  },
+  "lighting": {
+    "note": "Render method v2: lit clay materials only (MeshStandardMaterial, from the vehicle batch on). Map surfaces keep their exact palette (baked shading, toneMapped false).",
+    "toneMapping": "neutral",
+    "exposure": 0.9,
+    "hemisphere": {
+      "sky": "#EAF3FB",
+      "ground": "#7D8692",
+      "intensity": 1.3
+    },
+    "sun": {
+      "color": "#FFF8EE",
+      "intensity": 3,
+      "direction": [
+        0.1,
+        0.9,
+        1.6
+      ]
+    },
+    "fill": {
+      "color": "#F4F7FB",
+      "intensity": 0.4,
+      "direction": [
+        1,
+        0.25,
+        0.45
+      ]
+    }
+  },
+  "vehicles3d": {
+    "note": "3D cars, v2 only (app/map/carModels.ts + vehicles3d.ts, lab render3d/map3d.js + carModels.js). Quaternius CC0 GLB (assets/cars/quaternius-cc0) for sedan / SUV / truck / ego, procedural bus; beyond lodMeters the lab's procedural clay cars stand in (a few pixels long there; wall: 70 m). Lit MeshStandardMaterial (the light rig above, Neutral tone mapping on these only); traffic white clay, ego graphite. Lead car: same model, instance colour only, B screens (B slot and p1) caution/danger only.",
+    "lengths": { "sedan": 4.7, "suv": 4.85, "truck": 7.6, "bus": 11.3, "ego": 4.8 },
+    "footprint": { "sedan": [1.9, 4.8], "suv": [2.0, 5.0], "truck": [2.4, 7.7], "bus": [2.6, 11.4] },
+    "clay": { "body": "#DBDBDD", "bus": "#E1E3E2", "truck": "#DCE0E7", "truckBox": "#E6E9EE", "glass": "#BCC2C9", "wheel": "#8F959B" },
+    "lodMeters": { "screen": 160, "wall": 70 },
+    "ego": { "body": "#6A717B", "top": "#858D97", "glass": "#262C33", "wheel": "#24282C", "tail": "#F0453F" },
+    "roughness": { "traffic": 0.62, "ego": 0.38 },
+    "creaseDeg": { "note": "Normal crease angle per model file (sedan / SUV incl. the ego 45, box truck 35: at 45 its box faces round off and look inflated). The far stand-ins and the procedural bus keep procedural.", "sedan": 45, "suv": 45, "ego": 45, "truck": 35, "procedural": 35 },
+    "leadTint": { "mix": 0.85, "caution": "#F5A524", "danger": "#F0383A" },
+    "shadow": { "color": "#1B2530", "opacity": 0.48, "widthScale": 1.6, "lengthScale": 1.25, "rearOffset": 0.35, "ego": [3.1, 6.2] },
+    "maxPerType": { "screen": 260, "wall": 140 }
+  },
+  "traffic3d": {
+    "note": "Ambient traffic, v2 3D only (app/map/trafficFlows.ts routes + trafficSim.ts car-following). Only the two carriageways of the drive: expressway A both ways (A-N same direction, A-S opposite) and, after the exit, urban expressway B both ways (B-N, B-S); no city-road cars. A-N lane 4 also carries the exit traffic: routes that leave on the 판교IC ramp into B-N lane 1 (right) or move over to the added B-N lane 2 (left) at 620-700 m, so the ramp is fed from the expressway; B-S ends on A-S lanes 5/6 (out of view behind the start). Shoulders stay empty. Speeds: nominal km/h per lane (1st lane fastest) x sceneKmhPerNominal (the ego drives 40 km/h in the scene = nominal 93 of its lane); per car carFactor (+-) and a slow speed wave (waveAmp, wavePeriodSeconds), so cars pass and fall behind each other. Car-following IDM (idm) with a hard minimum bumper gap (hardGapMeters): no overlap. The ego and the lead car are obstacles in the lanes they occupy (ego rear/front, lead front margins, one span while both are in one lane: nothing cuts in between them); a car ahead of the ego in its lane stays at least frontMeters away (bumper): within aheadSoftMeters it drives at least the ego speed + aheadBoostMs (the ego is faster than the B lanes), so it is not pushed; a lane the ego is about to enter (lane change) is cleared softly ahead of time (softZone, softDeltaMs). When the car pulls out from a shoulder (home start, K resume) the cars that would meet it within merge.horizonSeconds are taken out once. Traffic time runs from the 3D view mount (also on the home screen); the same seed and the same trigger timing give the same scene.",
+    "seed": 20261029,
+    "stepSeconds": 0.05,
+    "sceneKmhPerNominal": 0.4301,
+    "lanesKmh": { "aNorth": [105, 100, 93, 85], "aSouth": [105, 100, 93, 85], "ramp": 70, "bNorthRightLeft": [75, 82], "bSouthLeftRight": [82, 75], "aSouthAux": 85 },
+    "carFactor": 0.05,
+    "waveAmp": 0.045,
+    "wavePeriodSeconds": [25, 60],
+    "gapsMeters": { "aNorth": [30, 110], "aNorthLane4": [22, 70], "aSouth": [34, 130], "b": [24, 75] },
+    "exitShare": { "straight": 0.4, "exitRight": 0.3, "exitLeft": 0.3 },
+    "idm": { "accelMs2": 1.0, "decelMs2": 1.6, "minGapMeters": 2.5, "headwaySeconds": 1.0, "maxBrakeMs2": 6.0 },
+    "hardGapMeters": 1.5,
+    "ego": { "rearMeters": 4, "frontMeters": 20, "leadFrontMeters": 6, "marginSeconds": 2.5, "aheadSoftMeters": 250, "aheadBoostMs": 1.0, "softZone": [-40, 250], "softDeltaMs": 4.0, "softLeadSeconds": 10 },
+    "merge": { "horizonSeconds": 9, "scanMeters": 160, "clearMeters": 2.0 },
+    "visible": { "behind": 40, "ahead": 520, "side": 420, "wallAhead": 300, "wallSide": 220 },
+    "refreshMeters": 20
+  },
+  "route3d": {
+    "note": "3D route overlays, v2 only (app/map/routeOverlay3d.ts, lab map3d.js / map3d-tone.js B). Band = ego lane ahead, a see-through colour (bandAlpha, the lane markings show faintly through it; the overlays are still drawn above the markings), line = 0.22 x band, opaque. All three stages are the same even band (same columns, same alpha, no distance fade, no soft edge, no breathing); only the colour changes: normal band #8FD0F5 + line #2B6CE6, caution / danger the stage colour for both (user 2026-11-04, lab tone B). Lane-change highlight (lab target-lane A1, user 2026-11-04): the whole target lane in a see-through raw colour (laneHighlightColor at laneHighlightAlpha, ~#79AFD1 over the asphalt, the lane markings show through), no rim; from the IC/JC guidance until the lane change is complete (ego in the target lane), then a laneHighlightFadeSeconds fade and gone (Drive3DLayer). Chevrons (following distance only, B screens: B slot and p1): one solid deep stage colour, no glow; 3 at the danger gap. The wall draws the chevrons wider (wallHalfWidth, lateral only). Chevron pitch 2.5 m (lab 3.0) so 3 fit at the danger gaps of the app script (8.4-13 m bumper to bumper).",
+    "band": "#8FD0F5",
+    "bandAlpha": 0.35,
+    "line": "#2B6CE6",
+    "aheadMeters": 250,
+    "endFadeMeters": 20,
+    "columns": [-1.62, -1.5, -0.36, -0.32, 0.32, 0.36, 1.5, 1.62],
+    "laneHighlightColor": "#4FB6EE",
+    "laneHighlightAlpha": 0.55,
+    "laneHighlightFadeSeconds": 0.3,
+    "chevron": {
+      "colors": { "normal": "#3D7BF0", "caution": "#F5A524", "danger": "#F0383A" },
+      "halfWidth": 1.25,
+      "wallHalfWidth": 1.45,
+      "apex": 1.5,
+      "thickness": 1.0,
+      "pitch": 2.5,
+      "frontMeters": 2.4,
+      "leadClearanceMeters": 0.5,
+      "fadeSeconds": 0.3,
+      "colourFadeSeconds": 0.3
+    }
+  },
+  "haze": {
+    "note": "3D atmosphere over the whole map (.drive-3d-haze--v2 in app/styles/main.css, keep both in step). 2026-11-04: top 0.30 -> 0.20, middle 0.14 -> 0.10 (fog3d density 0.0026 -> 0.0021).",
+    "top": 0.2,
+    "middle": 0.1,
+    "bottom": 0.07,
+    "color": "236, 242, 248"
+  },
+  "camera2d": {
+    "note": "A slot 2D map (Google 2D panel grammar, lab render2d/map2d.js). Scale in metres per 1920 design px (the wall keeps the same field of view). Heading-up from the road direction +-headingSampleMeters. The puck sits at 78 % of the 1080 frame = (0.78*1080-108)/843 of the map stage.",
+    "metersPerDesignPx": 0.9,
+    "puckStageY": 0.871,
+    "headingSampleMeters": 25
+  },
+  "camera3d": {
+    "note": "p1 / B slot 3D map, v2 only (v1 keeps drive-3d.json stage/virtualRoad values). Lab render3d/map3d.js: Xpeng SR view, low and far, sky and horizon at the top. egoScreenY is in the map stage; depthToEgoMeters = camera axis depth to the car.",
+    "fovDeg": 42,
+    "pitchDeg": 14.6,
+    "egoScreenY": 0.78,
+    "depthToEgoMeters": 20,
+    "nearMeters": 0.5,
+    "farMeters": 900
+  },
+  "route2d": {
+    "note": "2D route line: the navigation route (world.route, exit included) from the car on. Widths in 1920 design px; the wall draws it 1.6x bolder. Rebuilt every rebuildMeters of travel (the travelled tail hides under the puck). cornerSmoothMeters: the line (not the roads) eases its bends over this length (2026-11-04, the kink before Pangyo IC).",
+    "color": "#4285F4",
+    "casing": "#1A5DC8",
+    "widthPx": 11,
+    "casingPx": 1.5,
+    "wallWidthScale": 1.6,
+    "aheadScreens": 1.2,
+    "blendMeters": 30,
+    "cornerSmoothMeters": 40,
+    "rebuildMeters": 8
+  },
+  "labels2d": {
+    "note": "2D labels (base map layer: cards cover them). Sizes in 1920 design px; stage px = design px x 2/3 (screen) or x 1 (wall, i.e. half size on the 640 wall cell) for the pill and puck; on the wall the map labels (road, IC box, park / water, shield) are drawn wallLabelScale x proportional instead of 1.5 x, to stay legible on the 640 cell. Full placement every placeEveryMeters, labels stay pinned to the map in between.",
+    "font": "\"IVI Map Noto Sans KR\", Roboto, \"Noto Sans KR\", \"Malgun Gothic\", sans-serif",
+    "roadPx": 17,
+    "poiPx": 18,
+    "shieldPx": 15,
+    "pillPx": 28,
+    "wallLabelScale": 1.9,
+    "puckRadiusPx": 22,
+    "pillOffsetPx": {
+      "screen": 68,
+      "wall": 63
+    },
+    "placeEveryMeters": 8,
+    "limits": {
+      "screen": {
+        "road": 6,
+        "roadOnExpressway": 3,
+        "poi": 4,
+        "park": 1,
+        "water": 1,
+        "ic": 2,
+        "shield": 2
+      },
+      "wall": {
+        "road": 3,
+        "roadOnExpressway": 3,
+        "poi": 0,
+        "park": 1,
+        "water": 1,
+        "ic": 1,
+        "shield": 1
+      }
+    },
+    "expresswayUntilMeters": 620,
+    "colors": {
+      "road": "#3F5062",
+      "park": "#12875F",
+      "parkIcon": "#34A86B",
+      "water": "#3E87B5",
+      "food": [
+        "#F28B21",
+        "#C55A00"
+      ],
+      "cafe": [
+        "#F28B21",
+        "#C55A00"
+      ],
+      "fuel": [
+        "#5B8DEF",
+        "#1A5BC8"
+      ],
+      "conv": [
+        "#5B8DEF",
+        "#1A5BC8"
+      ],
+      "icBorder": "#424242",
+      "text": "#202124",
+      "shield": "#2A5CAA",
+      "puckArrow": "#1A73E8",
+      "puckRing": "#4285F4"
+    }
+  }
+}

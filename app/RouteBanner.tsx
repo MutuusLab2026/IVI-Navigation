@@ -8,13 +8,12 @@ import type { IcJcStage } from "./IcJcGuidance";
 
 export type BannerManeuver = "RIGHT" | "STRAIGHT" | "LEFT";
 
+// Default banner: dark, with the next-maneuver box. The IC/JC guidance uses
+// RouteBannerIcJcA (A screen) / RouteBannerIcJcB (B screens and p1) below;
+// the original blue p1 IC banner (tone "icjc") was removed 2026-11-04.
 export type RouteBannerProps = {
-  // "normal": dark banner with the next-maneuver box. "approach" / "entry":
-  // blue IC/JC banner with the lane panel underneath.
-  tone: "normal" | "icjc";
   distanceText: string;
   label: string;
-  instruction?: string;
   maneuver: BannerManeuver;
   next?: { text: string; maneuver: BannerManeuver };
 };
@@ -54,20 +53,10 @@ function SmallArrow({ maneuver }: { maneuver: BannerManeuver }) {
   return maneuver === "RIGHT" ? <g transform="translate(333 0) scale(-1 1)">{arrow}</g> : arrow;
 }
 
-// IC/JC lane panel: four lanes, the rightmost (the exit) highlighted.
+// IC/JC lane panel (B banner): four lanes, the rightmost (the exit) highlighted.
 const LANE_PANEL_PATH = "M117 300H759V412C759 421.941 750.941 430 741 430H135C125.059 430 117 421.941 117 412V300Z";
 const EXIT_LANE_PATH = "M542.695 302H635.906L703.695 427.5H569.612L542.695 302Z";
 const IC_TOP_PATH = "M117 154C117 144.059 125.059 136 135 136H741C750.941 136 759 144.059 759 154V300H117V154Z";
-
-function LanePanel() {
-  return (
-    <g>
-      <path d={LANE_PANEL_PATH} fill="#171F28" />
-      <path d={EXIT_LANE_PATH} fill="#0762C7" />
-      <LanePanelMarks />
-    </g>
-  );
-}
 
 // Lane separators and lane arrows of the IC/JC lane panel.
 function LanePanelMarks() {
@@ -87,13 +76,12 @@ function LanePanelMarks() {
   );
 }
 
-export default function RouteBanner({ tone, distanceText, label, instruction, maneuver, next }: RouteBannerProps) {
-  const icjc = tone === "icjc";
+export default function RouteBanner({ distanceText, label, maneuver, next }: RouteBannerProps) {
   return (
-    <div className="route-banner" role="img" aria-label={`${distanceText} ${label}${instruction ? `. ${instruction}` : ""}`}>
+    <div className="route-banner" role="img" aria-label={`${distanceText} ${label}`}>
       <svg className="route-banner__svg" viewBox="0 0 1920 1080" aria-hidden="true">
         <g className="route-banner__card">
-          {icjc ? <LanePanel /> : next && (
+          {next && (
             <>
               <path d="M117 300H358V376C358 385.941 349.941 394 340 394H135C125.059 394 117 385.941 117 376V300Z" fill="#01080F" />
               <path d="M117.5 300V376C117.5 385.665 125.335 393.5 135 393.5H340C349.665 393.5 357.5 385.665 357.5 376V300" fill="none" stroke="#444746" />
@@ -102,17 +90,14 @@ export default function RouteBanner({ tone, distanceText, label, instruction, ma
             </>
           )}
           <path
-            d={icjc
-              ? "M117 154C117 144.059 125.059 136 135 136H741C750.941 136 759 144.059 759 154V300H117V154Z"
-              : "M117 154C117 144.059 125.059 136 135 136H741C750.941 136 759 144.059 759 154V282C759 291.941 750.941 300 741 300H117V154Z"}
-            fill={icjc ? "#0A375B" : "#1F2123"}
-            stroke={icjc ? "none" : "#444746"}
+            d="M117 154C117 144.059 125.059 136 135 136H741C750.941 136 759 144.059 759 154V282C759 291.941 750.941 300 741 300H117V154Z"
+            fill="#1F2123"
+            stroke="#444746"
             className="route-banner__top"
           />
           <BigArrow maneuver={maneuver} />
-          <text className="route-banner__distance" x="226" y={instruction ? 200 : 210}>{distanceText}</text>
-          <text className="route-banner__label" x="226" y={instruction ? 244 : 256}>{label}</text>
-          {instruction && <text className="route-banner__instruction" x="226" y="282">{instruction}</text>}
+          <text className="route-banner__distance" x="226" y="210">{distanceText}</text>
+          <text className="route-banner__label" x="226" y="256">{label}</text>
         </g>
       </svg>
     </div>
@@ -120,7 +105,7 @@ export default function RouteBanner({ tone, distanceText, label, instruction, ma
 }
 
 // ---------------------------------------------------------------------------
-// A/B screens only (s01~s09). p1 keeps RouteBanner tone="icjc" above.
+// IC/JC banners: A on the A screen (2D A slot), B on the B screens and p1.
 
 // A screen (2D) IC/JC banner, spec J1: the normal route banner (#1F2123,
 // 42/28/24 type) with an AAOS-style lane arrow row underneath (#01080F, the
@@ -143,7 +128,7 @@ function LaneRightA({ x }: { x: number }) {
 export function RouteBannerIcJcA({ stage, distanceText }: { stage: IcJcStage; distanceText: string }) {
   const hint = stage === "approach" ? "오른쪽 차로로 미리 이동" : "오른쪽 출구로 진입";
   return (
-    <div className="route-banner" role="img" aria-label={`${distanceText} 판교 IC. ${hint}`}>
+    <div className="route-banner" role="img" aria-label={`${distanceText} 판교IC. ${hint}`}>
       <svg className="route-banner__svg" viewBox="0 0 1920 1080" aria-hidden="true">
         <g className="route-banner__card">
           <path d="M117 300H759V376C759 385.941 750.941 394 741 394H135C125.059 394 117 385.941 117 376V300Z" fill="#01080F" />
@@ -164,7 +149,7 @@ export function RouteBannerIcJcA({ stage, distanceText }: { stage: IcJcStage; di
           />
           <BigArrow maneuver="RIGHT" />
           <text className="route-banner__distance" x="226" y="200">{distanceText}</text>
-          <text className="route-banner__label" x="226" y="244">판교 IC</text>
+          <text className="route-banner__label" x="226" y="244">판교IC</text>
           <text className="route-banner__hint" x="226" y="282">{hint}</text>
         </g>
       </svg>
@@ -180,7 +165,7 @@ export function RouteBannerIcJcA({ stage, distanceText }: { stage: IcJcStage; di
 // lane to move to) pulses gently (0.8 Hz, 0.75 <-> 1) and the halo breathes.
 export function RouteBannerIcJcB({ stage, distanceText }: { stage: IcJcStage; distanceText: string }) {
   const approach = stage === "approach";
-  const label = approach ? "판교 IC 접근 중" : "판교 IC 진입";
+  const label = approach ? "판교IC 접근 중" : "판교IC 진입";
   const key = approach ? "오른쪽 끝 차로" : "오른쪽 출구";
   const rest = approach ? "로 미리 이동하세요" : "로 나가세요";
   return (

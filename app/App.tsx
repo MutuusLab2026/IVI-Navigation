@@ -25,7 +25,6 @@ import {
   ICJC_DONE_HOLD_MS,
   IcJcDoneCardA,
   IcJcDoneCardB,
-  IcJcDoneToast,
   useIcJcStage,
   type IcJcStage,
 } from "./IcJcGuidance";
@@ -176,12 +175,17 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
   useEffect(() => {
     setCurrentView(view);
   }, [view]);
-  // B (Beginner Care) screen: an A/B slot showing the 3D view. p1 (feature
-  // control, also 3D) keeps the original card; the 2D A screens get the A card
-  // below. Neither has screen effects.
-  const beginnerCare = /^s\d+$/.test(instance) && currentView === "3d";
-  // A screen: an A/B slot showing the 2D view. Plain route-banner style card.
-  const abStandard = /^s\d+$/.test(instance) && currentView === "2d";
+  const isAbSlot = /^s\d+$/.test(instance);
+  // B (Beginner Care) design: every screen showing the 3D view, i.e. the B
+  // slots and p1 (feature control, always 3D, B from the start whether the
+  // trial pass is active or not). Same card, screen effects, road chevrons,
+  // lead-car colour and IC/JC card + lane highlight on both.
+  const beginnerCare = currentView === "3d";
+  // A screen: an A/B slot showing the 2D view. Plain route-banner style card,
+  // no screen effects. Every other screen uses the B cards (the original p1
+  // cards were removed 2026-11-04); the B screen effects need the 3D view
+  // (`beginnerCare`), so p1 on a manual 2D view gets the B cards only.
+  const abStandard = isAbSlot && currentView === "2d";
   // Following-distance card stage, lifted for the B screen effects. The 3D
   // frame loop reads it through the ref and writes the danger breathing.
   const [fdStage, setFdStage] = useState<FollowingStage | null>(null);
@@ -336,7 +340,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
     scenario === "kill-applied" ||
     scenario === "safe-default-driving";
   const killFlowStage: KillFlowStage | null =
-    /^s\d+$/.test(instance)
+    isAbSlot
       ? null
       : scenario === "feature-problem-notification"
         ? "request"
@@ -358,7 +362,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
   const icjcComplete = scenario === "icjc-approach" && icjc.stage === "complete";
   // Once the IC/JC guidance is complete the IC counts as passed for the rest of
   // the drive: the banner moves on to the next guidance point instead of the
-  // IC it has just confirmed ("170 m 판교 IC"). All screens (A/B/p1).
+  // IC it has just confirmed ("170 m 판교IC"). All screens (A/B/p1).
   const [icjcPassed, setIcjcPassed] = useState(false);
   if (icjcComplete && !icjcPassed) setIcjcPassed(true);
   const routeGuidance = icjcPassed ? guidanceAfterIcjcPassed(navigationGuidance) : navigationGuidance;
@@ -608,23 +612,14 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
         {isDriving && <NavigationGuidance guidance={navigationGuidance} />}
 
         {/* One top-left banner for the whole drive; the IC/JC guidance only
-            changes its contents (approach/entry: blue with the lane panel). */}
+            changes its contents (A: lane arrow row, B: blue lane panel). */}
         {isDriving && (
           showIcJcBanner && abStandard ? (
             <RouteBannerIcJcA stage={icjc.stage} distanceText={icjc.distanceText} />
-          ) : showIcJcBanner && beginnerCare ? (
-            <RouteBannerIcJcB stage={icjc.stage} distanceText={icjc.distanceText} />
           ) : showIcJcBanner ? (
-            <RouteBanner
-              tone="icjc"
-              distanceText={icjc.distanceText}
-              label={icjc.stage === "approach" ? "판교 IC 접근 중" : "판교 IC"}
-              instruction={icjc.stage === "approach" ? "오른쪽 차선으로 미리 이동하세요." : "곧 IC에 진입합니다"}
-              maneuver={icjc.stage === "approach" ? "RIGHT" : "STRAIGHT"}
-            />
+            <RouteBannerIcJcB stage={icjc.stage} distanceText={icjc.distanceText} />
           ) : (
             <RouteBanner
-              tone="normal"
               distanceText={routeGuidance.currentDistanceText}
               label={routeGuidance.labelText ?? routeGuidance.instruction}
               maneuver={toBannerManeuver(routeGuidance.currentManeuver)}
@@ -635,13 +630,12 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
           )
         )}
 
-        {/* IC/JC pass confirmation: A card / B card (held a little longer),
-            p1 the original toast. */}
+        {/* IC/JC pass confirmation: A card (A screen) / B card (B slots and
+            p1), held a little longer than the complete stage. */}
         {abStandard && showIcjcDoneCard && <IcJcDoneCardA exiting={icjcDoneHold === "exit"} />}
-        {beginnerCare && showIcjcDoneCard && (
+        {!abStandard && showIcjcDoneCard && (
           <IcJcDoneCardB exiting={icjcDoneHold === "exit"} nextText={routeGuidance.currentDistanceText} />
         )}
-        {!abStandard && !beginnerCare && icjcComplete && <IcJcDoneToast />}
 
         {scenario === "offer" && (
           <>
@@ -772,7 +766,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
           <FollowingDistanceDanger
             warning={followingDistancePreview}
             exiting={transientExitScenario === "following-distance-alert"}
-            variant={beginnerCare ? "b" : abStandard ? "a-std" : "a"}
+            variant={abStandard ? "a-std" : "b"}
             onStageChange={handleFdStage}
             cardRef={fdCardRef}
             glowRef={fdCardGlowRef}

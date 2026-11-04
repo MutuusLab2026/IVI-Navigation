@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import App from "./App";
+import { preloadDriveMap } from "./Drive3DLayer";
 
 type RuntimeConfig = {
   instance: string;
@@ -42,6 +43,14 @@ export default function Root() {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const value: unknown = await response.json();
         if (!isRuntimeConfig(value)) throw new Error("Invalid /runtime-config payload");
+        // Start the driving map now (the app mounts after this). A B slot
+        // starts on the 2D view and switches to 3D on `start`: its 3D map is
+        // built once the 2D view is on screen. (`?from=` start: the layer
+        // builds its own.)
+        if (!new URLSearchParams(window.location.search).get("from")) {
+          preloadDriveMap(value.view);
+          if (value.variant === "b" && value.view === "2d") preloadDriveMap("3d", { later: true });
+        }
         if (!cancelled) setRuntime({ status: "ready", config: value });
       } catch (error) {
         if (!cancelled) {
