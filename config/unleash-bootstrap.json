@@ -97,6 +97,42 @@
         }
       ],
       "variants": []
+    },
+    {
+      "name": "care_00022_signal",
+      "description": "전방 안전거리 3단계 경고 표시",
+      "type": "release",
+      "project": "default",
+      "enabled": true,
+      "stale": false,
+      "strategies": [
+        { "name": "default", "parameters": {}, "constraints": [] }
+      ],
+      "variants": []
+    },
+    {
+      "name": "care_00023_flag",
+      "description": "급가속 억제 상태",
+      "type": "release",
+      "project": "default",
+      "enabled": true,
+      "stale": false,
+      "strategies": [
+        { "name": "default", "parameters": {}, "constraints": [] }
+      ],
+      "variants": []
+    },
+    {
+      "name": "ivi_00024_guide",
+      "description": "IC·JC 경로 사전 안내 표시",
+      "type": "release",
+      "project": "default",
+      "enabled": true,
+      "stale": false,
+      "strategies": [
+        { "name": "default", "parameters": {}, "constraints": [] }
+      ],
+      "variants": []
     }
   ],
   "segments": [

@@ -11,7 +11,7 @@
     "run:single": "node scripts/run-topology.mjs single",
     "run:ab": "node scripts/run-topology.mjs ab",
     "trigger": "node scripts/direct-trigger.mjs",
-    "test:unleash": "node --test test/unleash-evaluator.test.mjs test/trigger-dispatcher.test.mjs test/mock-server-features.test.mjs"
+    "test:unleash": "node --test test/unleash-evaluator.test.mjs test/trigger-dispatcher.test.mjs test/mock-server-features.test.mjs test/unleash-feature-reconcile.test.mjs"
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^2.1.1",

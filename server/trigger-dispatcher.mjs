@@ -1,10 +1,32 @@
 #!/usr/bin/env node
 
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { instancesByVariant, loadTopology, VARIANTS } from "./topology.mjs";
 import { createUnleashEvaluator } from "./unleash-evaluator.mjs";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+
+function loadFeatureConfig() {
+  const file = path.resolve(ROOT, "config", "feature-flags.json");
+  const payload = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  return Object.freeze(Object.fromEntries(
+    Object.entries(payload).map(([featureId, value]) => [
+      featureId,
+      Object.freeze({
+        featureId,
+        flagKey: value.flag,
+        label: value.label,
+        layer: value.layer,
+      }),
+    ]),
+  ));
+}
+
+const FEATURE_CONFIG = loadFeatureConfig();
+const FEATURE_IDS = new Set(Object.keys(FEATURE_CONFIG));
 
 // Operation Web과 수동 Trigger는 4176 단일 진입점을 사용한다.
 //  - 기능제어: primary(4200)로 시나리오 이벤트를 전달한다.
@@ -27,12 +49,13 @@ const COMMON_EVENTS = Object.freeze([
   "report",
 ]);
 const COMMON_EVENT_SET = new Set(COMMON_EVENTS);
-const ALLOWED_EVENTS = new Set(["start", "ab", ...COMMON_EVENTS]);
-const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName", "flag"]);
+const ALLOWED_EVENTS = new Set(["start", "ab", "feature", ...COMMON_EVENTS]);
+const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName", "flag", "featureId", "enabled"]);
 // `deactivate` only: name of the policy Operation Web turned off (banner text).
 const POLICY_NAME_MAX = 120;
 const FLAG_MAX = 120;
 const FLAG_PATTERN = /^AB\.[A-Za-z0-9_.-]+$/;
+const FEATURE_ID_PATTERN = /^FEAT-\d{5}$/;
 const MAX_BODY_BYTES = 16_384;
 const CORS_ORIGIN = process.env.IVI_DISPATCH_CORS_ORIGIN ?? "*";
 
@@ -42,6 +65,8 @@ const positiveInteger = (value, fallback) => {
 };
 const FORWARD_TIMEOUT_MS = positiveInteger(process.env.IVI_DISPATCH_TIMEOUT_MS, 3_000);
 const PROBE_TIMEOUT_MS = positiveInteger(process.env.IVI_DISPATCH_PROBE_TIMEOUT_MS, 1_000);
+const DEFAULT_FEATURE_RECONCILE_MS = positiveInteger(process.env.IVI_FEATURE_RECONCILE_MS, 1_000);
+const DEFAULT_FEATURE_SETTLE_MS = positiveInteger(process.env.IVI_FEATURE_SETTLE_MS, 3_000);
 
 class HttpError extends Error {
   constructor(status, code, message, extra = {}) {
@@ -180,8 +205,30 @@ function parseTriggerBody(body) {
   }
   const variant = body.variant?.trim().toLowerCase() ?? "";
   const instance = body.instance?.trim().toLowerCase() ?? "";
+  const event = body.event.trim().toLowerCase();
   if (variant && instance) {
     throw new HttpError(400, "INVALID_TARGET", "Use either variant or instance, not both");
+  }
+
+  let featureId;
+  let enabled;
+  if (event === "feature") {
+    if (variant || instance || body.ratio !== undefined || body.flag !== undefined || body.policyName !== undefined) {
+      throw new HttpError(400, "INVALID_TARGET", 'event "feature" accepts only featureId and enabled');
+    }
+    if (typeof body.featureId !== "string" || !FEATURE_ID_PATTERN.test(body.featureId.trim())) {
+      throw new HttpError(400, "INVALID_FEATURE", `"featureId" must match ${FEATURE_ID_PATTERN}`);
+    }
+    featureId = body.featureId.trim();
+    if (!FEATURE_IDS.has(featureId)) {
+      throw new HttpError(400, "UNKNOWN_FEATURE", `Unknown featureId: ${featureId}`);
+    }
+    if (typeof body.enabled !== "boolean") {
+      throw new HttpError(400, "INVALID_FEATURE", '"enabled" must be a boolean');
+    }
+    enabled = body.enabled;
+  } else if (body.featureId !== undefined || body.enabled !== undefined) {
+    throw new HttpError(400, "INVALID_REQUEST", '"featureId" and "enabled" are only valid with event "feature"');
   }
 
   let ratio;
@@ -203,13 +250,13 @@ function parseTriggerBody(body) {
     }
     ratio = { a, b };
   }
-  if (ratio && body.event.trim().toLowerCase() !== "ab") {
+  if (ratio && event !== "ab") {
     throw new HttpError(400, "INVALID_RATIO", '"ratio" is only valid with event "ab"');
   }
 
   let flag;
   if (body.flag !== undefined) {
-    if (body.event.trim().toLowerCase() !== "ab") {
+    if (event !== "ab") {
       throw new HttpError(400, "INVALID_REQUEST", '"flag" is only valid with event "ab"');
     }
     if (typeof body.flag !== "string") {
@@ -224,7 +271,7 @@ function parseTriggerBody(body) {
 
   let policyName;
   if (body.policyName !== undefined && body.policyName !== null) {
-    if (body.event.trim().toLowerCase() !== "deactivate") {
+    if (event !== "deactivate") {
       throw new HttpError(400, "INVALID_REQUEST", '"policyName" is only valid with event "deactivate"');
     }
     if (typeof body.policyName !== "string") {
@@ -236,11 +283,11 @@ function parseTriggerBody(body) {
     policyName = body.policyName.trim() || undefined;
   }
 
-  return { event: body.event.trim().toLowerCase(), variant, instance, ratio, policyName, flag };
+  return { event, variant, instance, ratio, policyName, flag, featureId, enabled };
 }
 
 async function buildPlan({ body, topology, unleash }) {
-  const { event, variant, instance, ratio, policyName, flag } = parseTriggerBody(body);
+  const { event, variant, instance, ratio, policyName, flag, featureId, enabled } = parseTriggerBody(body);
   if (!ALLOWED_EVENTS.has(event)) {
     throw new HttpError(400, "UNSUPPORTED_EVENT", `Unsupported event: ${event}`, {
       supportedEvents: [...ALLOWED_EVENTS],
@@ -269,6 +316,17 @@ async function buildPlan({ body, topology, unleash }) {
     }
     return target;
   };
+
+  if (event === "feature") {
+    return {
+      event,
+      internalEvent: "feature",
+      targets: [topology.primary],
+      targetLabel: { rule: "primary", instance: topology.primary.id },
+      extra: { featureId, enabled },
+      feature: { featureId, enabled },
+    };
+  }
 
   if (event === "ab") {
     if (!ratio) {
@@ -426,6 +484,46 @@ async function handleTrigger({ entry, request, response, topology, unleash, runt
   try {
     const plan = await buildPlan({ body, topology, unleash });
     if (plan.assignment) runtime.lastAbAssignment = plan.assignment;
+    if (plan.feature) {
+      const state = runtime.featureStates.get(plan.feature.featureId);
+      const now = Date.now();
+      if (state) {
+        state.hint = { value: plan.feature.enabled, at: now };
+        state.pending = { value: plan.feature.enabled, at: now };
+        state.desired = plan.feature.enabled;
+        state.source = "push";
+        state.reason = null;
+      }
+      const result = await forwardToInstance(topology.primary, "feature", plan.extra);
+      if (state) {
+        state.applied = result.ok;
+        if (result.ok) state.appliedAt = new Date().toISOString();
+        state.lastLoggedValue = plan.feature.enabled;
+      }
+      console.log(
+        `[DISPATCH] feature ${plan.feature.featureId} ${plan.feature.enabled ? "on" : "off"} source=push applied=${result.ok}`,
+      );
+      const payload = {
+        ok: result.ok,
+        event: "feature",
+        featureId: plan.feature.featureId,
+        enabled: plan.feature.enabled,
+        applied: result.ok,
+        source: "push",
+        target: plan.targetLabel,
+        requested: [topology.primary.id],
+        delivered: result.ok ? 1 : 0,
+        failed: result.ok ? 0 : 1,
+        results: [result],
+        ...(result.ok ? {} : {
+          reason: result.error ?? "delivery-failed",
+          error: "DELIVERY_FAILED",
+          message: "primary screen delivery failed",
+        }),
+      };
+      sendJson(response, result.ok ? 200 : 502, payload);
+      return;
+    }
     let skipped = [];
     let targets = plan.targets;
 
@@ -516,9 +614,17 @@ async function sendHealth(response, topology, unleash, runtime) {
   sendJson(response, 200, {
     ok: true,
     dispatcher: "ok",
-    capabilities: ["ab-flag"],
+    capabilities: ["ab-flag", "feature-flag"],
     unleash: unleash.status(),
     lastAbAssignment: runtime.lastAbAssignment,
+    features: [...runtime.featureStates.values()].map((state) => ({
+      featureId: state.featureId,
+      flagKey: state.flagKey,
+      enabled: state.desired,
+      source: state.source,
+      ...(state.reason ? { reason: state.reason } : {}),
+      appliedAt: state.appliedAt,
+    })),
     primary: topology.primary.id,
     entries: topology.dispatcher,
     instances,
@@ -669,10 +775,39 @@ async function handleRequest({ entry, request, response, topology, unleash, runt
   });
 }
 
-export function createDispatcher({ topology = loadTopology(), unleash } = {}) {
+export function createDispatcher({
+  topology = loadTopology(),
+  unleash,
+  featureReconcileMs,
+  featureSettleMs,
+} = {}) {
   const evaluator = unleash ?? createUnleashEvaluator();
   const ownsEvaluator = !unleash;
-  const runtime = { lastAbAssignment: null };
+  const reconcileIntervalMs = positiveInteger(featureReconcileMs, DEFAULT_FEATURE_RECONCILE_MS);
+  const settleWindowMs = positiveInteger(featureSettleMs, DEFAULT_FEATURE_SETTLE_MS);
+  const runtime = {
+    lastAbAssignment: null,
+    featureStates: new Map(
+      Object.values(FEATURE_CONFIG).map((feature) => [feature.featureId, {
+        ...feature,
+        hint: null,
+        pending: null,
+        lastSdk: null,
+        sdkWasAvailable: false,
+        desired: true,
+        source: "default",
+        reason: null,
+        applied: false,
+        appliedAt: null,
+        lastLoggedValue: null,
+      }]),
+    ),
+    featureReconcileTimer: null,
+    featureReconcilePromise: null,
+    featureRerun: false,
+    featureClosed: false,
+    unsubscribeChanged: null,
+  };
   const entries = [{ entry: "control", port: topology.dispatcher.controlPort }];
   const servers = entries.map(({ entry, port }) => {
     const server = http.createServer((request, response) => {
@@ -718,9 +853,15 @@ export function createDispatcher({ topology = loadTopology(), unleash } = {}) {
     console.log(
       `[DISPATCH] topology primary=${topology.primary.id}@${topology.primary.port} slots=${topology.slots.join("")} abScreens=${topology.instances.length} allScreens=${topology.all.length}`,
     );
+    startFeatureReconcile();
   }
 
   async function close() {
+    runtime.featureClosed = true;
+    clearInterval(runtime.featureReconcileTimer);
+    runtime.featureReconcileTimer = null;
+    runtime.unsubscribeChanged?.();
+    runtime.unsubscribeChanged = null;
     if (ownsEvaluator) evaluator.close();
     await Promise.all(
       servers.map(({ server }) => new Promise((resolve) => {
@@ -732,6 +873,118 @@ export function createDispatcher({ topology = loadTopology(), unleash } = {}) {
         server.closeAllConnections?.();
       })),
     );
+  }
+
+  const resolveFeatureState = (state, evaluated) => {
+    const now = Date.now();
+    if (evaluated.available) {
+      state.sdkWasAvailable = true;
+      state.lastSdk = evaluated.enabled;
+      if (state.pending) {
+        const hintStillSettling = now - state.pending.at < settleWindowMs;
+        if (evaluated.enabled !== state.pending.value && hintStillSettling) {
+          return { enabled: state.pending.value, source: "push", reason: null };
+        }
+        state.pending = null;
+      }
+      return { enabled: evaluated.enabled, source: "sdk", reason: null };
+    }
+
+    if (state.pending && now - state.pending.at < settleWindowMs) {
+      return { enabled: state.pending.value, source: "push", reason: null };
+    }
+    state.pending = null;
+    if (state.sdkWasAvailable && state.lastSdk !== null) {
+      return { enabled: state.lastSdk, source: "sdk", reason: "sdk-stale" };
+    }
+    if (state.hint) {
+      return { enabled: state.hint.value, source: "push", reason: null };
+    }
+    return { enabled: true, source: "default", reason: evaluated.reason ?? null };
+  };
+
+  const reconcilePass = async () => {
+    const probe = await probeInstance(topology.primary);
+    const p1Features = probe.health?.features && typeof probe.health.features === "object"
+      ? probe.health.features
+      : null;
+
+    for (const state of runtime.featureStates.values()) {
+      let evaluated = { available: false, enabled: true, reason: "evaluator-unsupported" };
+      if (typeof evaluator.evaluateFeature === "function") {
+        try {
+          evaluated = await evaluator.evaluateFeature(state.flagKey, { targetingKey: "ivi-p1" });
+        } catch {
+          evaluated = { available: false, enabled: true, reason: "evaluation-error" };
+        }
+      }
+
+      const resolved = resolveFeatureState(state, evaluated);
+      const previousLogged = state.lastLoggedValue;
+      state.desired = resolved.enabled;
+      state.source = resolved.source;
+      state.reason = resolved.reason ?? null;
+
+      if (probe.reachable) {
+        const current = p1Features && typeof p1Features[state.featureId] === "boolean"
+          ? p1Features[state.featureId]
+          : true;
+        if (current !== resolved.enabled) {
+          const result = await forwardToInstance(topology.primary, "feature", {
+            featureId: state.featureId,
+            enabled: resolved.enabled,
+          });
+          state.applied = result.ok;
+          if (result.ok) state.appliedAt = new Date().toISOString();
+        } else {
+          state.applied = true;
+          state.appliedAt ??= new Date().toISOString();
+        }
+      }
+
+      if (previousLogged !== resolved.enabled) {
+        console.log(
+          `[DISPATCH] feature ${state.featureId} ${resolved.enabled ? "on" : "off"} source=${resolved.source}${resolved.reason ? ` reason=${resolved.reason}` : ""}`,
+        );
+        state.lastLoggedValue = resolved.enabled;
+      }
+    }
+  };
+
+  const reconcileFeatures = async () => {
+    if (runtime.featureClosed) return;
+    if (runtime.featureReconcilePromise) {
+      runtime.featureRerun = true;
+      return runtime.featureReconcilePromise;
+    }
+    runtime.featureReconcilePromise = (async () => {
+      try {
+        await reconcilePass();
+      } catch (error) {
+        console.error(`[DISPATCH][FEATURE] reconcile failed: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        runtime.featureReconcilePromise = null;
+        if (runtime.featureRerun && !runtime.featureClosed) {
+          runtime.featureRerun = false;
+          void reconcileFeatures();
+        }
+      }
+    })();
+    return runtime.featureReconcilePromise;
+  };
+
+  function startFeatureReconcile() {
+    if (runtime.featureClosed || runtime.featureReconcileTimer) return;
+    if (typeof evaluator.onChange === "function") {
+      runtime.unsubscribeChanged = evaluator.onChange(() => {
+        void reconcileFeatures();
+      });
+    }
+    void reconcileFeatures();
+    runtime.featureReconcileTimer = setInterval(() => {
+      void reconcileFeatures();
+    }, reconcileIntervalMs);
+    runtime.featureReconcileTimer.unref?.();
   }
 
   return { topology, servers, listen, close };

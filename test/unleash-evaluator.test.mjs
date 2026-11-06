@@ -110,3 +110,54 @@ test("status never exposes a client token", async (t) => {
   assert.equal(status.url, "http://127.0.0.1:1");
   assert.doesNotMatch(JSON.stringify(status), new RegExp(token));
 });
+
+test("feature evaluation uses bootstrap values, missing flags, and off mode", async (t) => {
+  const features = [
+    {
+      name: "care_00022_signal",
+      description: "enabled feature",
+      type: "release",
+      project: "default",
+      enabled: true,
+      stale: false,
+      strategies: [{ name: "default", parameters: {}, constraints: [] }],
+      variants: [],
+    },
+    {
+      name: "care_00023_flag",
+      description: "disabled feature",
+      type: "release",
+      project: "default",
+      enabled: false,
+      stale: false,
+      strategies: [{ name: "default", parameters: {}, constraints: [] }],
+      variants: [],
+    },
+  ];
+  const evaluator = createEvaluator({ bootstrapData: features });
+  t.after(() => evaluator.close());
+
+  assert.deepEqual(await evaluator.evaluateFeature("care_00022_signal"), {
+    available: true,
+    enabled: true,
+    reason: null,
+  });
+  assert.deepEqual(await evaluator.evaluateFeature("care_00023_flag"), {
+    available: true,
+    enabled: false,
+    reason: null,
+  });
+  assert.deepEqual(await evaluator.evaluateFeature("missing_flag"), {
+    available: false,
+    enabled: true,
+    reason: "flag-missing",
+  });
+
+  const off = createEvaluator({ mode: "off" });
+  t.after(() => off.close());
+  assert.deepEqual(await off.evaluateFeature("care_00022_signal"), {
+    available: false,
+    enabled: true,
+    reason: "sdk-off",
+  });
+});

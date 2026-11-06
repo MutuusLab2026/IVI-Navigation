@@ -114,74 +114,6 @@ const ratioAssignment = ({ flag, slots, ratio, reason }) => {
   };
 };
 
-const constraintMatches = (constraint, context) => {
-  if (!constraint || typeof constraint.contextName !== "string") return true;
-  const raw = constraint.contextName === "currentTime"
-    ? new Date().toISOString()
-    : context?.[constraint.contextName] ?? context?.properties?.[constraint.contextName];
-  const actual = String(raw ?? "");
-  const values = Array.isArray(constraint.values) ? constraint.values.map((value) => String(value)) : [];
-  const expected = constraint.value === undefined ? "" : String(constraint.value);
-  const actualNumber = Number(actual);
-  const expectedNumber = Number(expected);
-  let matches = false;
-
-  switch (constraint.operator) {
-    case "IN":
-      matches = values.includes(actual);
-      break;
-    case "NOT_IN":
-      matches = !values.includes(actual);
-      break;
-    case "STR_ENDS_WITH":
-      matches = values.some((value) => actual.endsWith(value));
-      break;
-    case "STR_STARTS_WITH":
-      matches = values.some((value) => actual.startsWith(value));
-      break;
-    case "STR_CONTAINS":
-      matches = values.some((value) => actual.includes(value));
-      break;
-    case "NUM_EQ":
-      matches = Number.isFinite(actualNumber) && Number.isFinite(expectedNumber) && actualNumber === expectedNumber;
-      break;
-    case "NUM_GT":
-      matches = Number.isFinite(actualNumber) && Number.isFinite(expectedNumber) && actualNumber > expectedNumber;
-      break;
-    case "NUM_GTE":
-      matches = Number.isFinite(actualNumber) && Number.isFinite(expectedNumber) && actualNumber >= expectedNumber;
-      break;
-    case "NUM_LT":
-      matches = Number.isFinite(actualNumber) && Number.isFinite(expectedNumber) && actualNumber < expectedNumber;
-      break;
-    case "NUM_LTE":
-      matches = Number.isFinite(actualNumber) && Number.isFinite(expectedNumber) && actualNumber <= expectedNumber;
-      break;
-    case "DATE_AFTER":
-      matches = !Number.isNaN(Date.parse(actual)) && !Number.isNaN(Date.parse(expected)) && Date.parse(actual) > Date.parse(expected);
-      break;
-    case "DATE_BEFORE":
-      matches = !Number.isNaN(Date.parse(actual)) && !Number.isNaN(Date.parse(expected)) && Date.parse(actual) < Date.parse(expected);
-      break;
-    default:
-      matches = true;
-  }
-  return constraint.inverted ? !matches : matches;
-};
-
-const strategyContextMatches = (strategy, context) => {
-  for (const constraint of strategy?.constraints ?? []) {
-    if (!constraintMatches(constraint, context)) return false;
-  }
-  for (const segment of strategy?.segments ?? []) {
-    if (!segment) return false;
-    for (const constraint of segment.constraints ?? []) {
-      if (!constraintMatches(constraint, context)) return false;
-    }
-  }
-  return true;
-};
-
 const variantDefinitions = (feature) => [
   ...(Array.isArray(feature?.variants) ? feature.variants : []),
   ...(Array.isArray(feature?.strategies)
@@ -200,11 +132,6 @@ const hasOnlyUserIdStickiness = (feature) => {
   const featureVariants = Array.isArray(feature?.variants) ? feature.variants : [];
   if (featureVariants.length && (featureVariants[0]?.stickiness ?? "default") !== "userId") return false;
   return true;
-};
-
-const contextMatchesAnyStrategy = (feature, context) => {
-  const strategies = Array.isArray(feature?.strategies) ? feature.strategies : [];
-  return strategies.some((strategy) => strategyContextMatches(strategy, context));
 };
 
 const safeHost = (url) => {
@@ -243,6 +170,7 @@ export function createUnleashEvaluator(options = {}) {
     options.bootstrapFile ?? process.env.IVI_UNLEASH_BOOTSTRAP_FILE ?? localEnvironment.IVI_UNLEASH_BOOTSTRAP_FILE,
     DEFAULT_BOOTSTRAP_FILE,
   );
+  const bootstrapData = Array.isArray(options.bootstrapData) ? options.bootstrapData : null;
   const context = options.context ?? readContext(contextFile);
 
   let client = null;
@@ -253,6 +181,16 @@ export function createUnleashEvaluator(options = {}) {
   let resolveReady;
   const readyPromise = new Promise((resolve) => { resolveReady = resolve; });
   const cache = new Map();
+  const changeListeners = new Set();
+  const notifyChanged = () => {
+    for (const listener of changeListeners) {
+      try {
+        listener();
+      } catch {
+        // A consumer callback must not stop the SDK event loop.
+      }
+    }
+  };
   const sanitize = (message) => {
     const text = String(message ?? "Unknown Unleash error");
     return clientToken ? text.split(clientToken).join("[redacted]") : text;
@@ -275,7 +213,11 @@ export function createUnleashEvaluator(options = {}) {
           refreshInterval: mode === "bootstrap" ? 0 : refreshInterval,
           metricsInterval,
           disableMetrics: false,
-          bootstrap: mode === "bootstrap" ? { filePath: bootstrapFile } : {},
+          bootstrap: mode === "bootstrap"
+            ? bootstrapData
+              ? { data: bootstrapData, segments: options.bootstrapSegments ?? [] }
+              : { filePath: bootstrapFile }
+            : {},
           bootstrapOverride: true,
           storageProvider: new InMemStorageProvider(),
           disableAutoStart: true,
@@ -283,7 +225,11 @@ export function createUnleashEvaluator(options = {}) {
         });
         client.on(UnleashEvents.Ready, markReady);
         client.on(UnleashEvents.Synchronized, markReady);
-        client.on(UnleashEvents.Changed, () => { lastSyncAt = new Date().toISOString(); });
+        client.on(UnleashEvents.Changed, () => {
+          lastSyncAt = new Date().toISOString();
+          cache.clear();
+          notifyChanged();
+        });
         client.on(UnleashEvents.Error, (error) => { lastError = sanitize(messageOf(error)); });
         client.on(UnleashEvents.Warn, (warning) => { lastError = sanitize(messageOf(warning)); });
         void client.start().catch((error) => {
@@ -338,10 +284,6 @@ export function createUnleashEvaluator(options = {}) {
       if (!hasOnlyUserIdStickiness(feature)) {
         return ratioAssignment({ flag, slots: targetSlots, ratio: normalizedRatio, reason: "stickiness-not-userid" });
       }
-      if (!contextMatchesAnyStrategy(feature, context)) {
-        return ratioAssignment({ flag, slots: targetSlots, ratio: normalizedRatio, reason: "context-not-matched" });
-      }
-
       const aCount = Math.max(0, Math.min(targetSlots.length, Math.round(targetSlots.length * normalizedRatio.a / 100)));
       const perScreen = [];
       for (let index = 0; index < targetSlots.length; index += 1) {
@@ -392,13 +334,37 @@ export function createUnleashEvaluator(options = {}) {
     }
   };
 
+  const evaluateFeature = async (flag, { targetingKey = "ivi-p1" } = {}) => {
+    if (mode === "off") return { available: false, enabled: true, reason: "sdk-off" };
+    if (!(await waitUntilReady())) return { available: false, enabled: true, reason: "sdk-not-ready" };
+    try {
+      const feature = client.getFeatureToggleDefinitions(true).find((entry) => entry.name === flag);
+      if (!feature) return { available: false, enabled: true, reason: "flag-missing" };
+      const enabled = client.isEnabled(flag, {
+        userId: targetingKey,
+        properties: context.properties,
+      }) === true;
+      return { available: true, enabled, reason: null };
+    } catch (error) {
+      lastError = sanitize(messageOf(error));
+      return { available: false, enabled: true, reason: "evaluation-error" };
+    }
+  };
+
+  const onChange = (listener) => {
+    if (typeof listener !== "function") return () => {};
+    changeListeners.add(listener);
+    return () => changeListeners.delete(listener);
+  };
+
   const close = () => {
     if (closed) return;
     closed = true;
     resolveReady(false);
+    changeListeners.clear();
     if (client) client.destroy();
     client = null;
   };
 
-  return { mode, status, assignAb, close };
+  return { mode, status, assignAb, evaluateFeature, onChange, close };
 }
