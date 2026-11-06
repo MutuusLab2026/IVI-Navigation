@@ -1,0 +1,17 @@
+{
+  "FEAT-00022": {
+    "flag": "care_00022_signal",
+    "label": "전방 안전거리 3단계",
+    "layer": "following-distance"
+  },
+  "FEAT-00023": {
+    "flag": "care_00023_flag",
+    "label": "급가속 억제",
+    "layer": "none"
+  },
+  "FEAT-00024": {
+    "flag": "ivi_00024_guide",
+    "label": "IC·JC 경로 사전 안내",
+    "layer": "icjc"
+  }
+}

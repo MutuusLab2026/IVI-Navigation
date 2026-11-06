@@ -1,5 +1,7 @@
 # IVI Unleash SDK A/B 연동 보고서
 
+> 2차 작업: 아래 §7 이후의 `2차: Feature별 Flag 제어` 절이 이번 Feature별 동작의 기준이다. 1차 A/B 내용은 그대로 유지한다.
+
 - 작성일: 2026-11-06 (KST)
 - 저장소: IVI-Navigation
 - 브랜치: `feature/unleash-sdk-ab`
@@ -192,3 +194,30 @@ git switch main
 - SDK만 끄려면 `.env.local`에서 `IVI_UNLEASH_MODE=off`로 바꾸거나 변수를 지운다.
 - 테스트 자원을 정리하려면 Unleash에서 `AB.FEAT-99999.1`, `seg.AB.FEAT-99999.1`, `ivi-ccs-gateway-2`를 삭제한다. 기존 `ivi-ccs-gateway`는 다른 작업이 참조할 수 있으므로 먼저 확인한다.
 - 보고서 커밋을 되돌릴 때는 `git revert <보고서 커밋>`으로 새 커밋을 만든다.
+
+## 2차: Feature별 Flag 제어
+
+이번 절은 시나리오 1의 Feature Flag 계약을 정의한다. 최종 검증 결과와 결정 로그는
+구현 완료 뒤 이 절에 함께 갱신한다.
+
+### 계약
+
+| Feature | flagKey | 계층 |
+| --- | --- | --- |
+| `FEAT-00022` 전방 안전거리 3단계 | `care_00022_signal` | 전방 안전거리 |
+| `FEAT-00023` 급가속 억제 | `care_00023_flag` (제안 이름) | 없음 |
+| `FEAT-00024` IC·JC 경로 사전 안내 | `ivi_00024_guide` | IC·JC |
+
+- 요청: `{"event":"feature","featureId":"FEAT-00022","enabled":false}`.
+- `featureId`와 `enabled`는 `feature` 이벤트에서만 허용한다.
+- p1 `/health`의 `features`, `GET /mock/features`, SSE `features`가 같은 상태를 준다.
+- 기본값은 모두 `ON`이다. SDK를 쓸 수 없으면 마지막 웹 힌트, 힌트도 없으면 `ON`을 쓴다.
+- SDK가 준비됐다가 끊기면 마지막 SDK 값을 유지한다. 웹 힌트 뒤 3초 대기 구간에서는
+  SDK의 늦은 반대값을 무시해 화면 깜빡임을 막는다.
+- 정책 전체 해제는 기존 `deactivate`만 사용한다.
+
+### 동작 경계
+
+- `FEAT-00022` OFF: 전방 안전거리 경고 카드·단계 색상만 끄고 주행과 일반 경로 안내는 유지한다.
+- `FEAT-00024` OFF: 친절한 IC·JC 사전 안내만 끄고 일반 내비게이션 안내를 사용한다.
+- `FEAT-00023` OFF: IVI 화면 변화는 없으며 상태만 기록한다.
