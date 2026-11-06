@@ -4,11 +4,14 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { instancesByVariant, loadTopology, VARIANTS } from "./topology.mjs";
+import { createUnleashEvaluator } from "./unleash-evaluator.mjs";
 
 // Operation Web과 수동 Trigger는 4176 단일 진입점을 사용한다.
 //  - 기능제어: primary(4200)로 시나리오 이벤트를 전달한다.
 //  - A/B: {"event":"ab","ratio":{"a":..,"b":..}}를 받아 4201~4209에
 //    2D(A)/3D(B) 화면을 배정한 뒤 내부 start 이벤트를 전달한다.
+//    선택 필드 "flag"가 있으면 dispatcher의 Unleash 평가 결과를 사용하고,
+//    SDK가 꺼져 있거나 평가할 수 없으면 같은 ratio 규칙으로 폴백한다.
 
 const COMMON_EVENTS = Object.freeze([
   "reset",
@@ -25,9 +28,11 @@ const COMMON_EVENTS = Object.freeze([
 ]);
 const COMMON_EVENT_SET = new Set(COMMON_EVENTS);
 const ALLOWED_EVENTS = new Set(["start", "ab", ...COMMON_EVENTS]);
-const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName"]);
+const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName", "flag"]);
 // `deactivate` only: name of the policy Operation Web turned off (banner text).
 const POLICY_NAME_MAX = 120;
+const FLAG_MAX = 120;
+const FLAG_PATTERN = /^AB\.[A-Za-z0-9_.-]+$/;
 const MAX_BODY_BYTES = 16_384;
 const CORS_ORIGIN = process.env.IVI_DISPATCH_CORS_ORIGIN ?? "*";
 
@@ -202,6 +207,21 @@ function parseTriggerBody(body) {
     throw new HttpError(400, "INVALID_RATIO", '"ratio" is only valid with event "ab"');
   }
 
+  let flag;
+  if (body.flag !== undefined) {
+    if (body.event.trim().toLowerCase() !== "ab") {
+      throw new HttpError(400, "INVALID_REQUEST", '"flag" is only valid with event "ab"');
+    }
+    if (typeof body.flag !== "string") {
+      throw new HttpError(400, "INVALID_REQUEST", '"flag" must be a string');
+    }
+    const value = body.flag.trim();
+    if (!value || value.length > FLAG_MAX || !FLAG_PATTERN.test(value)) {
+      throw new HttpError(400, "INVALID_REQUEST", `"flag" must match ${FLAG_PATTERN} and be at most ${FLAG_MAX} characters`);
+    }
+    flag = value;
+  }
+
   let policyName;
   if (body.policyName !== undefined && body.policyName !== null) {
     if (body.event.trim().toLowerCase() !== "deactivate") {
@@ -216,11 +236,11 @@ function parseTriggerBody(body) {
     policyName = body.policyName.trim() || undefined;
   }
 
-  return { event: body.event.trim().toLowerCase(), variant, instance, ratio, policyName };
+  return { event: body.event.trim().toLowerCase(), variant, instance, ratio, policyName, flag };
 }
 
-async function buildPlan({ body, topology }) {
-  const { event, variant, instance, ratio, policyName } = parseTriggerBody(body);
+async function buildPlan({ body, topology, unleash }) {
+  const { event, variant, instance, ratio, policyName, flag } = parseTriggerBody(body);
   if (!ALLOWED_EVENTS.has(event)) {
     throw new HttpError(400, "UNSUPPORTED_EVENT", `Unsupported event: ${event}`, {
       supportedEvents: [...ALLOWED_EVENTS],
@@ -259,16 +279,48 @@ async function buildPlan({ body, topology }) {
     }
     const targets = topology.instances;
     const aCount = Math.max(0, Math.min(targets.length, Math.round(targets.length * ratio.a / 100)));
-    const assignments = targets.map((target, index) => ({
+    let assignments = targets.map((target, index) => ({
       target,
       group: index < aCount ? "a" : "b",
       view: index < aCount ? "2d" : "3d",
     }));
+    let assignment = {
+      source: "ratio",
+      ...(flag ? { reason: "sdk-off" } : {}),
+      ...(flag ? { flag } : {}),
+      aCount,
+      bCount: targets.length - aCount,
+      perScreen: assignments.map((item) => ({
+        instance: item.target.id,
+        variant: item.group.toUpperCase(),
+        view: item.view,
+      })),
+    };
+    if (flag && unleash?.mode !== "off") {
+      assignment = await unleash.assignAb({
+        flag,
+        slots: targets.map((target) => target.id),
+        ratio,
+      });
+      const assignmentByInstance = new Map(
+        (assignment.perScreen ?? []).map((item) => [item.instance, item]),
+      );
+      assignments = targets.map((target, index) => {
+        const evaluated = assignmentByInstance.get(target.id);
+        const variant = evaluated?.variant === "B" ? "b" : evaluated?.variant === "A" ? "a" : index < aCount ? "a" : "b";
+        return {
+          target,
+          group: variant,
+          view: variant === "a" ? "2d" : "3d",
+        };
+      });
+    }
     return {
       event,
       internalEvent: "start",
       targets: assignments.map((assignment) => assignment.target),
       assignments,
+      assignment,
       resetFirst: true,
       targetLabel: {
         rule: "ratio",
@@ -358,7 +410,7 @@ async function buildPlan({ body, topology }) {
   };
 }
 
-async function handleTrigger({ entry, request, response, topology }) {
+async function handleTrigger({ entry, request, response, topology, unleash, runtime }) {
   let body;
   try {
     body = await readJsonBody(request);
@@ -372,7 +424,8 @@ async function handleTrigger({ entry, request, response, topology }) {
   }
 
   try {
-    const plan = await buildPlan({ body, topology });
+    const plan = await buildPlan({ body, topology, unleash });
+    if (plan.assignment) runtime.lastAbAssignment = plan.assignment;
     let skipped = [];
     let targets = plan.targets;
 
@@ -414,6 +467,7 @@ async function handleTrigger({ entry, request, response, topology }) {
       failed: failed.length,
       ...(skipped.length ? { skipped } : {}),
       results,
+      ...(plan.assignment ? { assignment: plan.assignment } : {}),
       ...(ok ? {} : { error: "DELIVERY_FAILED", message: `${failed.length} screen(s) failed` }),
     };
     console.log(
@@ -444,7 +498,7 @@ async function handleTrigger({ entry, request, response, topology }) {
   }
 }
 
-async function sendHealth(response, topology) {
+async function sendHealth(response, topology, unleash, runtime) {
   const instances = await Promise.all(
     topology.all.map(async (instance) => {
       const probe = await probeInstance(instance);
@@ -462,6 +516,9 @@ async function sendHealth(response, topology) {
   sendJson(response, 200, {
     ok: true,
     dispatcher: "ok",
+    capabilities: ["ab-flag"],
+    unleash: unleash.status(),
+    lastAbAssignment: runtime.lastAbAssignment,
     primary: topology.primary.id,
     entries: topology.dispatcher,
     instances,
@@ -577,7 +634,7 @@ function sendWall(response) {
   response.end(WALL_HTML);
 }
 
-async function handleRequest({ entry, request, response, topology }) {
+async function handleRequest({ entry, request, response, topology, unleash, runtime }) {
   const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
   const knownPath = url.pathname === "/mock/trigger"
     || url.pathname === "/health"
@@ -590,11 +647,11 @@ async function handleRequest({ entry, request, response, topology }) {
     return;
   }
   if (request.method === "POST" && url.pathname === "/mock/trigger") {
-    await handleTrigger({ entry, request, response, topology });
+    await handleTrigger({ entry, request, response, topology, unleash, runtime });
     return;
   }
   if (request.method === "GET" && url.pathname === "/health") {
-    await sendHealth(response, topology);
+    await sendHealth(response, topology, unleash, runtime);
     return;
   }
   if (request.method === "GET" && url.pathname === "/topology") {
@@ -612,11 +669,14 @@ async function handleRequest({ entry, request, response, topology }) {
   });
 }
 
-export function createDispatcher({ topology = loadTopology() } = {}) {
+export function createDispatcher({ topology = loadTopology(), unleash } = {}) {
+  const evaluator = unleash ?? createUnleashEvaluator();
+  const ownsEvaluator = !unleash;
+  const runtime = { lastAbAssignment: null };
   const entries = [{ entry: "control", port: topology.dispatcher.controlPort }];
   const servers = entries.map(({ entry, port }) => {
     const server = http.createServer((request, response) => {
-      void handleRequest({ entry, request, response, topology }).catch((error) => {
+      void handleRequest({ entry, request, response, topology, unleash: evaluator, runtime }).catch((error) => {
         console.error(`[DISPATCH][ERROR] entry=${entry} ${error?.stack ?? error}`);
         sendJson(response, 500, {
           ok: false,
@@ -661,6 +721,7 @@ export function createDispatcher({ topology = loadTopology() } = {}) {
   }
 
   async function close() {
+    if (ownsEvaluator) evaluator.close();
     await Promise.all(
       servers.map(({ server }) => new Promise((resolve) => {
         if (!server.listening) {
