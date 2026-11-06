@@ -121,6 +121,46 @@ Content-Type: application/json
 - 50/50은 9대라 `5/4`, 70/30은 `6/3`, 0/100은 `0/9`로 배정된다.
 - `a`/`b` entry는 구버전/fallback 경로다.
 
+### Unleash SDK 배정 — 선택
+
+기본값은 `off`이며 이때 위 `ratio` 동작과 결과가 같다. `.env.local`에 아래 값을 넣고
+dispatcher를 다시 시작하면 Web이 보낸 `flag`를 실제 Unleash 정책으로 평가한다.
+클라이언트 토큰은 화면·로그·보고서에 출력하지 않는다.
+
+```dotenv
+IVI_UNLEASH_MODE=server
+IVI_UNLEASH_URL=http://localhost:4242/unleash/api/
+IVI_UNLEASH_CLIENT_TOKEN=<client-token>
+IVI_UNLEASH_APP_NAME=ivi-ccs-gateway
+IVI_UNLEASH_REFRESH_MS=2000
+IVI_UNLEASH_METRICS_MS=5000
+IVI_UNLEASH_READY_TIMEOUT_MS=3000
+IVI_UNLEASH_CONTEXT_FILE=config/unleash-context.json
+```
+
+서버가 없으면 `IVI_UNLEASH_MODE=bootstrap`으로 `config/unleash-bootstrap.json`을 쓴다.
+`flag`는 `ab`에서만 허용되며 `AB.`로 시작하고 120자 이하여야 한다.
+
+```powershell
+npm.cmd run test:unleash
+curl.exe http://127.0.0.1:4176/health
+```
+
+```http
+POST http://<IVI PC IP>:4176/mock/trigger
+Content-Type: application/json
+
+{"event":"ab","ratio":{"a":50,"b":50},"flag":"AB.FEAT-99999.1"}
+```
+
+성공 응답은 기존 `ok`·`target`·`requested`·`delivered`·`results`를 유지하고
+`assignment:{source:"sdk",flag,aCount,bCount,perScreen}`를 추가한다. `/health`는
+`capabilities:["ab-flag"]`, 정제된 `unleash` 상태, `lastAbAssignment`를 포함한다.
+SDK가 꺼졌거나 준비되지 않았거나 Flag/Segment/Variant를 평가할 수 없으면
+`source:"ratio"`로 폴백하고 `reason`에 `sdk-off`, `sdk-not-ready`, `flag-missing`,
+`stickiness-not-userid`, `variant-not-found`, `seed-search-failed`,
+`context-not-matched`, `evaluation-error` 중 하나를 남긴다.
+
 ### 시나리오 1 → A/B 전환
 
 1. `RUN.cmd`로 시나리오 1을 진행한다.
@@ -262,5 +302,6 @@ RUN → 4176 화면 → reset → offer → 1회 체험하기 Touch
   (A 5대는 2D 주행, B 4대는 3D 전환 후 주행)
 ```
 
-이 버전은 Vehicle Runtime, OpenFeature, Unleash SDK 및 Policy Mock을 실행하거나
-호출하지 않는다.
+이 버전은 Vehicle Runtime, OpenFeature, Policy Mock을 실행하거나 호출하지 않는다.
+Unleash SDK는 dispatcher에서 `IVI_UNLEASH_MODE=server|bootstrap`일 때만 사용하며,
+기본값 `off`에서는 SDK를 만들지 않는다.

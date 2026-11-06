@@ -1,8 +1,8 @@
 # IVI Direct Trigger 빠른 실행 — Dispatcher + 10 화면
 
-이 전달본은 Vehicle Runtime, OpenFeature, Unleash 없이 IVI UI와 시나리오를 직접
-Trigger로 확인하는 독립 Mock이다. Operation Web은 수정하지 않으며, Web이 보내는
-`a`/`b`를 `trigger-dispatcher`가 받아 화면 인스턴스로 나눠 보낸다.
+이 전달본은 Vehicle Runtime, OpenFeature 없이 IVI UI와 시나리오를 직접 Trigger로
+확인하는 독립 Mock이다. `trigger-dispatcher`가 Web의 ratio를 받아 화면 인스턴스로
+나누며, 선택적으로 dispatcher 안의 Unleash Node SDK가 Variant를 평가할 수 있다.
 
 - 기능제어·Kill Switch: 화면 1대(`p1`, 3D, `4200`)
 - A/B Test: 화면 9대(`4201`~`4209`). 모두 2D로 시작하고, 활성화 시 A는 2D 주행,
@@ -82,10 +82,27 @@ VITE_GOOGLE_MAP_ID_3D=
   주행한다. `reset`은 다시 2D로 돌린다.
 - 5:4면 A는 `4201`~`4205`, B는 `4206`~`4209`다. A가 7,8,9,4,5 위치를 먼저 채우고 B가 6,1,2,3을 채운다.
 - 다른 비율로 바꾸려면 `slots`만 수정하고 다시 실행한다. Web 요청은 그대로다.
-- 비율의 기준은 `slots`다. Web은 비율을 보내지 않으므로 Unleash 정책 비율과 맞추려면
-  `slots`를 같이 수정한다.
+- 비율의 기준은 `slots`다. Web은 정책의 `variants[].weight`를 `ab`의 `ratio`로 보낸다.
+- SDK를 끈 기본 모드에서는 `ratio`만 사용한다. Web이 `flag`를 보내고 dispatcher의
+  SDK가 준비되면 Unleash Variant 평가 결과를 쓰며, 실패 시 같은 `ratio`로 폴백한다.
 - 9대를 띄우려면 `dist/`가 필요하다. 없으면 `npm.cmd run build`를 먼저 실행한다.
 - `4173`(Vite preview)과 `4180`(Dashboard)은 피해서 `4200`~`4209`을 쓴다.
+
+## Unleash SDK 모드 (선택)
+
+`.env.local.example`을 복사해 `.env.local`에 `IVI_UNLEASH_MODE=server`와
+`IVI_UNLEASH_URL`, `IVI_UNLEASH_CLIENT_TOKEN`을 넣는다. 서버 없이 확인할 때는
+`IVI_UNLEASH_MODE=bootstrap`을 쓴다. 토큰은 출력하거나 커밋하지 않는다.
+
+```powershell
+npm.cmd run test:unleash
+.\RUN-AB.cmd
+curl.exe http://127.0.0.1:4176/health
+```
+
+`/health`의 `capabilities`에 `ab-flag`, `unleash.ready`가 `true`로 보이면 준비된
+것이다. Web A/B 정책을 활성화하면 `assignment.source=sdk`와 화면별 배정을 확인할 수
+있다. 폴백 사유와 전체 환경 변수는 `README.md`, `TEST-COMMANDS.md`에 정리되어 있다.
 
 ## 전체 시나리오
 

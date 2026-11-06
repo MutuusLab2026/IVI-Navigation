@@ -70,8 +70,9 @@
 
 ## 2026-10-14 전달본 내용
 
-이 패키지는 Vehicle Runtime, OpenFeature, Unleash 없이 IVI 화면과 단계별 Trigger를
-독립 검증하는 버전이다. 정책 평가 증거로 사용하지 않는다.
+이 2026-10-14 전달본은 Vehicle Runtime, OpenFeature, Unleash 없이 IVI 화면과 단계별
+Trigger를 독립 검증하는 버전이었다. 현재 브랜치에서는 dispatcher 안의 Unleash Node SDK
+Variant 평가를 선택 기능으로 지원하며, 기본값(`off`)에서는 기존 Trigger 동작을 유지한다.
 
 2026-10-12 전달본 대비 (2026-10-13 3D 전달본의 후속 수정본) 주행 화면이 Google 벡터 지도 기반 3D 주행 화면으로 바뀌었다.
 

@@ -10,7 +10,8 @@
     "dispatcher": "node server/trigger-dispatcher.mjs",
     "run:single": "node scripts/run-topology.mjs single",
     "run:ab": "node scripts/run-topology.mjs ab",
-    "trigger": "node scripts/direct-trigger.mjs"
+    "trigger": "node scripts/direct-trigger.mjs",
+    "test:unleash": "node --test test/unleash-evaluator.test.mjs test/trigger-dispatcher.test.mjs"
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^2.1.1",

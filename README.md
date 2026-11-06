@@ -5,16 +5,18 @@
 - 모든 IVI 화면의 상단 시계는 고정 이미지의 시간이 아니라 실행 PC의 현재 시각을 표시한다.
 - A(2D)와 B(3D)는 같은 시계 컴포넌트를 사용하며 실행 중 매초 갱신한다.
 
-이 폴더는 IVI UI와 시나리오 화면을 **Runtime/SDK 없이 직접 Trigger로 검증**하는
-독립 버전이다. 같은 코드와 같은 `dist/`를 화면 인스턴스 여러 개로 실행하고,
-`server/trigger-dispatcher.mjs`가 Operation Web의 `a`/`b`를 각 variant 화면으로
-나눠 보낸다. 기본 배치는 기능제어 1대(3D) + A/B 9대(A 5대 2D, B 4대 초기 2D→3D)다.
+이 폴더는 IVI UI와 시나리오 화면을 **직접 Trigger 중심으로 검증**하는 독립 버전이다.
+같은 코드와 같은 `dist/`를 화면 인스턴스 여러 개로 실행하고,
+`server/trigger-dispatcher.mjs`가 Operation Web의 `a`/`b` 또는 `ab`를 각 variant 화면으로
+나눠 보낸다. 필요할 때만 dispatcher 안에서 Unleash Node SDK로 A/B Variant를 평가한다.
+기본 배치는 기능제어 1대(3D) + A/B 9대(A 5대 2D, B 4대 초기 2D→3D)다.
 
 ## 경계
 
-- 포함: React IVI UI, Google Map/OSRM 경로 표현, Touch 동작, 화면 전환, 직접 Trigger
-- 제외: C++ Vehicle Runtime, OpenFeature, Unleash SDK, Policy Mock, 정책 평가
-- SDK 통합 버전: `../_backup/2026-10-21-pre-final-consolidation/ivi/apps/sdk-integration/` (비활성)
+- 포함: React IVI UI, Google Map/OSRM 경로 표현, Touch 동작, 화면 전환, 직접 Trigger,
+  선택 기능인 dispatcher 내 Unleash SDK Variant 평가
+- 제외: C++ Vehicle Runtime, OpenFeature, Policy Mock, 화면별 SDK, 브라우저 SDK
+- 기존 SDK 통합 버전: `../_backup/2026-10-21-pre-final-consolidation/ivi/apps/sdk-integration/` (참고용)
 
 두 버전은 분리 시점의 동일한 UI 소스를 출발점으로 한다. 앞으로 UI 수정은 이
 Direct Trigger 버전에 먼저 적용하고 확인한 뒤, 승인된 UI 파일만 SDK 통합 버전에
@@ -67,6 +69,43 @@ dispatcher가 이를 화면 인스턴스로 나눠 보낸다.
   이미 주행 중이면 먼저 `reset`한 뒤 새 비율로 다시 출발한다.
   구버전 Web/IVI 호환을 위해 `a`/`b` entry 방식도 fallback으로 남아 있다.
   Unleash 정책 비율을 쓰려면 Web이 정책의 `variants[].weight`를 ratio로 보내면 된다.
+  dispatcher의 SDK 모드가 켜져 있고 Web이 `flag`도 보내면 dispatcher가 실제 정책
+  Variant를 평가해 화면별 2D/3D를 정한다. 응답의 `assignment`와 `/health`의
+  `lastAbAssignment`에서 배정 근거를 확인할 수 있다.
+
+### 선택: dispatcher에서 Unleash SDK 사용
+
+기본값은 `off`다. `IVI_UNLEASH_MODE`를 설정하지 않으면 SDK를 만들지 않고 기존
+`ratio` 배정과 완전히 같은 순서·결과를 사용한다. 웹과 IVI 중 한쪽만 먼저 바뀌어도
+`flag`를 보내지 않거나 받지 않으면 기존 경로로 동작한다.
+
+1. `.env.local.example`을 참고해 `.env.local`에 아래 값을 넣는다. 클라이언트 토큰은
+   저장소·로그·화면에 남기지 않는다.
+2. `IVI_UNLEASH_MODE=server`이면 `IVI_UNLEASH_URL`(예:
+   `http://localhost:4242/unleash/api/`)과 `IVI_UNLEASH_CLIENT_TOKEN`이 필요하다.
+   `bootstrap`이면 `config/unleash-bootstrap.json`만으로 평가하며 네트워크가 필요 없다.
+3. `RUN-AB.cmd`를 다시 실행한 뒤 `curl.exe http://127.0.0.1:4176/health`에서
+   `capabilities`에 `ab-flag`, `unleash.ready=true`가 보이는지 확인한다.
+4. Web이 보내는 요청은 다음과 같다. `flag`는 `ab`에서만 허용되고 `AB.`로 시작해야 한다.
+
+```http
+POST http://127.0.0.1:4176/mock/trigger
+Content-Type: application/json
+
+{"event":"ab","ratio":{"a":50,"b":50},"flag":"AB.FEAT-99999.1"}
+```
+
+평가는 `config/unleash-context.json`의 기본 속성(20대·초보 운전자 가정)으로 수행한다.
+같은 입력에서 같은 화면 배정을 만들기 위해 `ivi-<화면ID>-<시드번호>` 사용자 ID를
+찾는 시연용 결정화 단계가 있으며, 운영에서는 실제 차량 ID 분포를 쓴다. SDK가 준비되지
+않았거나 플래그·Segment·Variant·stickiness를 확인할 수 없으면 `assignment.source`는
+`ratio`가 되고 `reason`에 `sdk-off`, `sdk-not-ready`, `flag-missing`,
+`stickiness-not-userid`, `variant-not-found`, `seed-search-failed`,
+`context-not-matched`, `evaluation-error` 중 하나가 기록된다.
+
+```powershell
+npm.cmd run test:unleash
+```
 - `screen.host`는 dispatcher가 화면 서버에 접속하는 주소다. 기본 `127.0.0.1`(같은 PC)이며,
   화면을 다른 PC에 두면 그 IP로 바꾼다. `screen.bindHost`는 화면 서버가 여는 주소(기본
   `0.0.0.0`)다.
