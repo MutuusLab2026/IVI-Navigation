@@ -22,6 +22,7 @@
     "react-dom": "latest",
     "three": "0.170.0",
     "typescript": "latest",
+    "unleash-client": "6.12.2",
     "vite": "latest"
   },
   "devDependencies": {
