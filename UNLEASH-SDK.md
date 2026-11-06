@@ -1,0 +1,194 @@
+# IVI Unleash SDK A/B 연동 보고서
+
+- 작성일: 2026-11-06 (KST)
+- 저장소: IVI-Navigation
+- 브랜치: `feature/unleash-sdk-ab`
+- 기준 커밋: `4a7c1df` (로컬 `main`)
+- push/PR: 하지 않음 (로컬 커밋만)
+
+## 1. 한눈 요약
+
+- P0, P1~P3, P5, P7을 완료했다. P4와 P6는 Operation Web 저장소 작업이다(P4 완료, P6 생략).
+- dispatcher에 선택형 Unleash Node SDK 평가기를 추가했다. 기본값은 `off`이며, 설정이 없으면 기존 `ratio` 배정과 100% 같은 동작을 한다.
+- `server` 모드는 Unleash Client API를 폴링하고, `bootstrap` 모드는 `config/unleash-bootstrap.json`만으로 평가한다. 두 모드 모두 같은 `assignment` 형식을 돌려준다.
+- `ab` 요청에 `flag`가 있으면 화면별 Variant를 평가해 A는 2D, B는 3D로 배정한다. Flag·Segment·Variant·stickiness·SDK 준비 상태를 확인할 수 없으면 기존 ratio로 폴백하고 `reason`을 남긴다.
+- `/health`에 `capabilities:["ab-flag"]`, 정제된 `unleash` 상태, `lastAbAssignment`를 추가했다. 토큰과 전체 URL은 노출하지 않는다.
+- 통합 검증에서 `source=sdk`, A 5·B 4, 9대 전달 성공, 없는 Flag의 `flag-missing` 폴백, `off` 회귀를 확인했다.
+
+## 2. 브랜치와 커밋
+
+| 저장소 | 브랜치 | 기준 | 커밋 |
+| --- | --- | --- | --- |
+| IVI | `feature/unleash-sdk-ab` | `4a7c1df` | `f2dfd73` feat(ivi): Unleash 평가기와 bootstrap 단위 테스트를 추가 |
+| IVI | `feature/unleash-sdk-ab` | `4a7c1df` | `41b4e94` feat(ivi): dispatcher에 Unleash 배정과 폴백 응답을 연동 |
+| IVI | `feature/unleash-sdk-ab` | `4a7c1df` | `91c595b` docs(ivi): Unleash SDK 선택 실행법과 테스트 명령을 문서화 |
+| Operation Web | `feature/unleash-sdk-ab` | `c8ad1b2` | `ed25052` feat: A/B 정책 활성화에 Unleash SDK 배정 결과를 연동 |
+
+- 이 문서는 IVI 저장소의 별도 보고서 커밋에 포함한다.
+- 원격 push는 하지 않았다.
+
+## 3. 실행법
+
+### 3.1 기본값: off
+
+`IVI_UNLEASH_MODE`를 설정하지 않거나 `off`로 두면 SDK를 만들지 않는다. 기존 `ratio` 배정과 같은 순서·결과를 사용하며, `RUN.cmd`/`RUN-AB.cmd`/`TRIGGER.cmd`의 기존 사용법은 바뀌지 않는다.
+
+### 3.2 server 모드
+
+IVI 루트의 `.env.local`에 아래 값을 둔다. 토큰은 저장소·로그·화면에 남기지 않는다. `.env.local`은 Git에 포함되지 않는다.
+
+```dotenv
+IVI_UNLEASH_MODE=server
+IVI_UNLEASH_URL=http://localhost:4242/unleash/api/
+IVI_UNLEASH_CLIENT_TOKEN=
+# 위 값에는 IVI 전용 백엔드 토큰을 넣는다. 값은 저장소·로그·화면에 남기지 않는다.
+IVI_UNLEASH_APP_NAME=ivi-ccs-gateway
+IVI_UNLEASH_REFRESH_MS=2000
+IVI_UNLEASH_METRICS_MS=5000
+IVI_UNLEASH_READY_TIMEOUT_MS=3000
+IVI_UNLEASH_CONTEXT_FILE=config/unleash-context.json
+```
+
+```powershell
+cd "C:\Users\USER\Desktop\100_Ongoing_Projects\101_Feature_Flag\001_IVI\IVI-Navigation"
+npm.cmd run build
+.\RUN-AB.cmd
+Invoke-RestMethod http://127.0.0.1:4176/health | ConvertTo-Json -Depth 6
+```
+
+`/health`에서 아래를 확인한다.
+
+- `capabilities`에 `ab-flag`
+- `unleash.mode = server`
+- `unleash.ready = true`
+- `unleash.lastError = null`
+
+### 3.3 bootstrap 모드
+
+Unleash 서버 없이 같은 평가기를 시험할 때 쓴다. `config/unleash-bootstrap.json`의 Flag·Segment·Variant만으로 평가하며 네트워크가 필요 없다.
+
+```powershell
+$env:IVI_UNLEASH_MODE = "bootstrap"
+.\RUN-AB.cmd
+Remove-Item Env:IVI_UNLEASH_MODE
+```
+
+### 3.4 테스트
+
+```powershell
+npm.cmd run test:unleash
+```
+
+`test/unleash-evaluator.test.mjs`와 `test/trigger-dispatcher.test.mjs`를 함께 실행한다. Node 내장 `node --test`를 쓰므로 새 테스트 의존성은 없다.
+
+## 4. API와 폴백
+
+### 4.1 요청
+
+```http
+POST http://127.0.0.1:4176/mock/trigger
+Content-Type: application/json
+
+{"event":"ab","ratio":{"a":50,"b":50},"flag":"AB.FEAT-99999.1"}
+```
+
+- `flag`는 `ab`에서만 허용한다.
+- 형식은 `^AB\.[A-Za-z0-9_.-]+$`, 최대 120자다.
+- 다른 이벤트에 `flag`를 보내면 기존처럼 400 `INVALID_REQUEST`로 거절한다.
+
+### 4.2 응답
+
+기존 응답 필드는 모두 유지하고 `assignment`를 추가한다.
+
+```json
+{
+  "ok": true,
+  "event": "ab",
+  "internalEvent": "start",
+  "target": { "rule": "ratio", "ratio": { "a": 50, "b": 50 }, "aCount": 5, "bCount": 4 },
+  "requested": ["s01", "s02", "s03", "s04", "s05", "s06", "s07", "s08", "s09"],
+  "delivered": 9,
+  "failed": 0,
+  "results": [],
+  "assignment": {
+    "source": "sdk",
+    "flag": "AB.FEAT-99999.1",
+    "aCount": 5,
+    "bCount": 4,
+    "perScreen": [
+      { "instance": "s01", "variant": "A", "view": "2d", "userId": "ivi-s01-0" }
+    ]
+  }
+}
+```
+
+실제 응답의 `results`에는 화면별 전달 결과가 들어가며, `perScreen`에는 9대 전체가 들어간다.
+
+### 4.3 폴백 사유
+
+| `assignment.reason` | 의미 | 동작 |
+| --- | --- | --- |
+| `sdk-off` | `IVI_UNLEASH_MODE=off` 또는 미설정 | 기존 ratio |
+| `sdk-not-ready` | SDK가 준비 시간 안에 동기화되지 않음 | 기존 ratio |
+| `flag-missing` | Flag가 없거나 비활성 | 기존 ratio |
+| `stickiness-not-userid` | `random`/`default` 등 결정적 평가가 어려운 stickiness | 기존 ratio |
+| `variant-not-found` | Flag에 Variant 정의가 없음 | 기존 ratio |
+| `seed-search-failed` | 원하는 Variant를 만드는 시드를 찾지 못함 | 기존 ratio |
+| `context-not-matched` | Segment/Constraint 불일치 | 기존 ratio |
+| `evaluation-error` | SDK 평가 중 예외 | 기존 ratio |
+
+`source`는 `sdk` 또는 `ratio`다. `ratio` 폴백에서도 `perScreen`의 순서와 `view` 매핑은 기존 규칙(A=2d, B=3d)을 따른다.
+
+## 5. 검증 결과
+
+| 구분 | 명령/시나리오 | 결과 | 비고 |
+| --- | --- | --- | --- |
+| IVI 빌드 | `npm.cmd run build` | 통과 | tsc + Vite |
+| IVI 단위 테스트 | `npm.cmd run test:unleash` | 통과 10/10 | 평가기 7 + dispatcher 3 |
+| SDK 통합 | `ab` + `flag=AB.FEAT-99999.1`, 50:50 | 통과 | `source=sdk`, A 5·B 4, `AAAAABBBB`, `delivered=9`, `failed=0` |
+| health | `GET /health` | 통과 | `capabilities=["ab-flag"]`, `mode=server`, `ready=true`, `lastAbAssignment.source=sdk` |
+| 없는 Flag | `flag=AB.FEAT-99999.404`, 70:30 | 통과 | `source=ratio`, `reason=flag-missing`, A 6·B 3, `delivered=9` |
+| off 회귀 | `IVI_UNLEASH_MODE=off`, 70:30 | 통과 | 기존 응답 필드 유지, `source=ratio`, A 6·B 3 |
+| 토큰 확인 | 새 백엔드 토큰으로 Client API 조회 | 통과 | HTTP 200, 기능 2건 |
+| Unleash 메트릭 | Admin metrics API | 건너뜀 | 조회 경로 404 |
+
+## 6. 결정 로그
+
+1. **평가 위치는 dispatcher 한 곳**: 사양서의 “CCS가 1차 평가하고 차량은 결과를 실행” 구조와 맞고, 9대 화면 서버에 SDK 연결을 9개 만들지 않기 위해서다.
+2. **기본값 off**: 환경 변수가 없으면 SDK를 만들지 않아 기존 시연·구버전 웹과 완전히 호환된다.
+3. **`flag`는 `ab`에서만**: 기존 dispatcher가 모르는 필드를 400으로 거절하므로, 다른 이벤트로 확장하지 않고 A/B 전용으로 제한했다.
+4. **시드 탐색**: 같은 입력에서 5:4를 정확히 맞추기 위해 `ivi-<화면ID>-<시드번호>`를 최대 5,000번 탐색한다. 운영에서는 실제 차량 사용자 ID 분포로 대체해야 하는 시연용 장치다.
+5. **폴백 우선**: Flag가 없거나 준비되지 않았거나 Segment가 맞지 않으면 평가를 억지로 만들지 않고 기존 ratio로 돌아간다. 시연이 멈추지 않는 쪽을 우선했다.
+6. **토큰 보호**: `/health`의 `unleash`에는 모드·준비 상태·호스트·동기화 시각·정제된 오류만 넣고 토큰·전체 URL은 넣지 않는다.
+7. **테스트 자원**: `AB.FEAT-99999.1`, `seg.AB.FEAT-99999.1`(id 25)을 사용했다. 기존 웹 정책 Flag는 수정·삭제하지 않았고, 테스트 자원은 사용자가 판단할 수 있게 남겼다.
+8. **토큰 회전**: IVI가 쓰는 클라이언트 토큰을 새 백엔드 토큰 `ivi-ccs-gateway-2`로 교체해 `.env.local`만 갱신했다. 기존 `ivi-ccs-gateway`는 지침에 따라 삭제하지 않았다. 검증 중 로컬 도구 출력에 기존 로컬 토큰 문자열이 일시 노출되었으나, 값은 저장소·보고서·커밋에 없다. 공유/운영 환경으로 옮길 때는 관리자 토큰도 재발급하는 편이 안전하다.
+9. **메트릭 생략**: Admin metrics API가 404여서 노출 수 검증은 건너뛰었다. SDK의 `disableMetrics`는 끄지 않았다.
+10. **P6 생략**: Operation Web의 기존 완료 문구 뒤에 배정 결과를 이미 붙이므로, 별도 A/B 상세 카드는 범위를 넓히지 않기 위해 만들지 않았다.
+
+## 7. 한계와 주의
+
+- 시드 탐색은 시연 결정화 장치다. 실제 운영의 사용자 분포와 다를 수 있다.
+- 기본 Context는 `20대`, `drivingYears=0`, `customerGroup=""`이다. Segment 조건이 바뀌면 `config/unleash-context.json`을 갱신해야 한다.
+- dispatcher가 꺼져 있으면 웹은 기존과 같이 IVI 연결 실패로 처리한다. SDK만 따로 켜지는 구조가 아니다.
+- 시나리오 1(기능제어·Kill Switch)과 `offer`/`notification`/`deactivate` 경로는 바꾸지 않았다. `feature` 이벤트와 Feature별 Flag 확장도 범위 밖이다.
+- Unleash 테스트 Flag·Segment·토큰은 삭제하지 않았다. `.env.local`은 Git에 포함되지 않는다.
+- 메트릭 노출 수와 웹 화면 육안 확인은 이번 검증에서 빠졌다.
+- 로컬 PoC의 관리자 토큰은 `.env`에만 있다. 저장소를 공유하거나 운영으로 옮길 때는 새 토큰으로 교체하고 기존 토큰을 폐기해야 한다.
+
+## 8. 제안 (범위 밖)
+
+- OpenFeature 또는 화면별 SDK는 실제 차량 런타임 요구가 확정될 때 검토한다.
+- 시나리오 1의 정책/Feature Flag를 Unleash로 이전하는 작업은 별도 과제로 둔다.
+- Unleash 메트릭을 이용한 Variant 노출 대시보드를 추가하면 “진짜 평가”를 더 쉽게 보여 줄 수 있다.
+- 운영에서는 시드 탐색을 제거하고 실제 차량 ID 기반 해시 분포를 사용한다.
+
+## 9. 되돌리는 법
+
+```powershell
+cd "C:\Users\USER\Desktop\100_Ongoing_Projects\101_Feature_Flag\001_IVI\IVI-Navigation"
+git switch main
+```
+
+- SDK만 끄려면 `.env.local`에서 `IVI_UNLEASH_MODE=off`로 바꾸거나 변수를 지운다.
+- 테스트 자원을 정리하려면 Unleash에서 `AB.FEAT-99999.1`, `seg.AB.FEAT-99999.1`, `ivi-ccs-gateway-2`를 삭제한다. 기존 `ivi-ccs-gateway`는 다른 작업이 참조할 수 있으므로 먼저 확인한다.
+- 보고서 커밋을 되돌릴 때는 `git revert <보고서 커밋>`으로 새 커밋을 만든다.

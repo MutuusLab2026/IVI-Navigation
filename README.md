@@ -79,6 +79,8 @@ dispatcher가 이를 화면 인스턴스로 나눠 보낸다.
 `ratio` 배정과 완전히 같은 순서·결과를 사용한다. 웹과 IVI 중 한쪽만 먼저 바뀌어도
 `flag`를 보내지 않거나 받지 않으면 기존 경로로 동작한다.
 
+실행법·폴백 사유·검증 결과는 [`UNLEASH-SDK.md`](UNLEASH-SDK.md)에 정리했다.
+
 1. `.env.local.example`을 참고해 `.env.local`에 아래 값을 넣는다. 클라이언트 토큰은
    저장소·로그·화면에 남기지 않는다.
 2. `IVI_UNLEASH_MODE=server`이면 `IVI_UNLEASH_URL`(예:
