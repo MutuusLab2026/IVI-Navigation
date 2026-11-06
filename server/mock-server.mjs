@@ -116,6 +116,14 @@ let safeDefaultReceived = false;
 // `policyName`), shown in the p1 notice banner; null → default wording.
 let deactivatedPolicyName = null;
 const POLICY_NAME_MAX = 120;
+// Feature flags owned by p1. Unleash remains the source of truth when the
+// dispatcher is active; these values keep the screen usable without a web.
+const featureFlags = {
+  "FEAT-00022": true,
+  "FEAT-00023": true,
+  "FEAT-00024": true,
+};
+const knownFeatureIds = new Set(Object.keys(featureFlags));
 // When the current state was entered (ms since epoch), for /health checks.
 let stateSince = Date.now();
 const transientRules = new Map([
@@ -218,6 +226,7 @@ function scheduleDrivingSequence() {
   drivingSequenceTimers = scheduledStates.map(([delayMs, state]) =>
     setTimeout(() => {
       if (currentState === "driving") {
+        if (state === "following-distance-alert" && !featureFlags["FEAT-00022"]) return;
         scenarioPhase = state;
         broadcast(state, `driving-sequence-${state}`);
       }
@@ -230,6 +239,16 @@ function broadcastEvent(eventName, state) {
   for (const client of clients) {
     client.write(message);
   }
+}
+
+function featureFlagsMessage() {
+  return `event: features\ndata: ${JSON.stringify(featureFlags)}\n\n`;
+}
+
+function setFeatureFlag(featureId, enabled) {
+  if (featureFlags[featureId] === enabled) return;
+  featureFlags[featureId] = enabled;
+  for (const client of clients) client.write(featureFlagsMessage());
 }
 
 // A/B 화면의 2D↔3D 전환을 브라우저에 알린다. 화면은 start/reset에서만 바뀐다.
@@ -335,7 +354,8 @@ const server = createServer(async (request, response) => {
   if (
     url.pathname === "/mock/trigger" ||
     url.pathname === "/health" ||
-    url.pathname === "/runtime-config"
+    url.pathname === "/runtime-config" ||
+    url.pathname === "/mock/features"
   ) {
     allowCors(request, response);
     if (request.method === "OPTIONS") {
@@ -362,7 +382,13 @@ const server = createServer(async (request, response) => {
       view: currentView,
       port,
       acceptedEvent: "start",
+      features: { ...featureFlags },
     });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/mock/features") {
+    sendJson(response, 200, { ...featureFlags });
     return;
   }
 
@@ -387,6 +413,7 @@ const server = createServer(async (request, response) => {
     if (currentState === "deactivated") response.write(policyNameMessage());
     response.write(`event: scenario\ndata: ${currentState}\n\n`);
     response.write(`event: view\ndata: ${currentView}\n\n`);
+    response.write(featureFlagsMessage());
     request.on("close", () => clients.delete(response));
     return;
   }
@@ -395,6 +422,26 @@ const server = createServer(async (request, response) => {
     try {
       const payload = await readJson(request);
       const eventName = typeof payload.event === "string" ? payload.event.trim().toLowerCase() : "";
+      if (eventName === "feature") {
+        const featureId = typeof payload.featureId === "string" ? payload.featureId.trim().toUpperCase() : "";
+        if (!knownFeatureIds.has(featureId) || typeof payload.enabled !== "boolean") {
+          sendJson(response, 400, {
+            error: "feature requires a known featureId and boolean enabled",
+            instance: instanceId,
+            knownFeatureIds: [...knownFeatureIds],
+          });
+          return;
+        }
+        setFeatureFlag(featureId, payload.enabled);
+        sendJson(response, 200, {
+          status: "ok",
+          state: currentState,
+          featureId,
+          enabled: payload.enabled,
+          features: { ...featureFlags },
+        });
+        return;
+      }
       const requestedView = payload.view === "2d" || payload.view === "3d" ? payload.view : "";
       if (payload.view !== undefined && !requestedView) {
         sendJson(response, 400, {
@@ -406,6 +453,14 @@ const server = createServer(async (request, response) => {
       const policyName = eventName === "deactivate" ? normalizePolicyName(payload.policyName) : { name: null };
       if (policyName.error) {
         sendJson(response, 400, { error: policyName.error, instance: instanceId });
+        return;
+      }
+      if (eventName === "distance-alert" && !featureFlags["FEAT-00022"]) {
+        sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00022", instance: instanceId });
+        return;
+      }
+      if (eventName === "icjc" && !featureFlags["FEAT-00024"]) {
+        sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00024", instance: instanceId });
         return;
       }
       const rule = triggerRules.get(eventName);
@@ -493,6 +548,10 @@ const server = createServer(async (request, response) => {
 
   if (request.method === "POST" && touchActions.has(url.pathname)) {
     const action = touchActions.get(url.pathname);
+    if (url.pathname === "/mock/action/icjc-progress" && !featureFlags["FEAT-00024"]) {
+      sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00024", state: currentState });
+      return;
+    }
     if (currentState !== action.from) {
       sendJson(response, 409, {
         error: "Touch action is not valid in the current screen",

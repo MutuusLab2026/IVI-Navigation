@@ -125,6 +125,30 @@ npm.cmd ci
 npm.cmd run build
 ```
 
+### Feature별 Flag 제어 (시나리오 1)
+
+dispatcher는 같은 Unleash SDK로 시나리오 1의 Feature Flag 3개를 평가하고
+기능제어 화면(`p1`)에 조정한다. 기본값은 모두 `ON`이며, SDK 설정이 없어도
+`TRIGGER.cmd`만으로 기존 주행을 그대로 시연할 수 있다.
+
+| Feature | Unleash flagKey | IVI에서 끄는 것 |
+| --- | --- | --- |
+| `FEAT-00022` 전방 안전거리 3단계 | `care_00022_signal` | 전방 안전거리 경고 카드·단계 색상 |
+| `FEAT-00023` 급가속 억제 | `care_00023_flag` (제안 이름) | 없음(`/health` 상태만 기록) |
+| `FEAT-00024` IC·JC 경로 사전 안내 | `ivi_00024_guide` | 친절한 IC·JC 사전 안내(일반 경로 안내는 유지) |
+
+웹은 정책 전체를 끌 때만 기존 `deactivate`를 보내고, 개별 Feature는
+`POST /mock/trigger {"event":"feature","featureId":"FEAT-00022","enabled":false}`로
+바꾼다. dispatcher는 웹 요청을 즉시 힌트로 전달한 뒤 SDK 값을 주기적으로
+재평가해 최종 상태를 맞춘다. SDK를 쓸 수 없으면 마지막 힌트를, 힌트도 없으면
+`ON`을 사용한다. 자세한 계약과 폴백은 [`UNLEASH-SDK.md`](UNLEASH-SDK.md)의
+`2차: Feature별 Flag 제어` 절을 따른다.
+
+```powershell
+.\TRIGGER.cmd feature FEAT-00022 off
+Invoke-RestMethod http://127.0.0.1:4200/health | ConvertTo-Json -Depth 4
+```
+
 ## 직접 Trigger
 
 별도 터미널에서 같은 폴더로 이동한 후 실행한다.
@@ -153,11 +177,12 @@ npm.cmd run trigger -- notification
 
 ```text
 start | start-ab | offer | offer-manual | deactivate | deactivated-confirm | reset |
-notification | destination | kill | report | distance-alert | icjc
+feature | notification | destination | kill | report | distance-alert | icjc
 ```
 
 - `start`는 기능제어 화면(`p1`)을 주행 상태로 시작한다. 체험권 제안은 `offer`다.
 - `start-ab`는 A/B 9대를 동시에 시작한다. Web의 `a`/`b`와 같은 경로를 사용한다.
+- `feature <FEAT-ID> on|off`는 기능제어 화면의 Feature Flag 하나를 바꾼다.
 - 화면 서버는 `a`/`b`를 받지 않는다. dispatcher가 `a`/`b`를 `start`로 변환해 보낸다.
 - A/B 화면은 `start-ab` 전까지 2D다. A 5대는 2D로 주행하고, B 4대는 3D로 전환한 뒤
   주행한다. `reset`은 다시 2D 초기 화면으로 돌린다.

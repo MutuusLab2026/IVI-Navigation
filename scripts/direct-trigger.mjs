@@ -30,6 +30,7 @@ const allowed = new Set([
   "report",
   "start",
   "start-ab",
+  "feature",
 ]);
 const primaryId = topology.primary.id;
 
@@ -46,6 +47,8 @@ const usage = `usage: npm.cmd --silent run trigger -- <command>
               p1 정책 비활성화 배너의 "확인" 터치와 같다(배너 → 초기 화면).
               p1 화면 서버(${topology.primary.port})의 터치 액션으로 직접 보낸다.
   reset       전체 초기화
+  feature <FEAT-ID> on|off
+              p1 기능 하나를 켜거나 끈다(예: FEAT-00022 off).
   notification | kill | report | destination | distance-alert | icjc
 
   port   = control ${controlPort}
@@ -55,12 +58,19 @@ const command = process.argv[2]?.trim().toLowerCase();
 const extraArg = process.argv[3]?.trim().toLowerCase();
 // deactivate only: the rest of the arguments is the policy name (as typed).
 const policyName = command === "deactivate" ? process.argv.slice(3).join(" ").trim() : "";
+const featureId = command === "feature" ? (process.argv[3] ?? "").trim().toUpperCase() : "";
+const featureState = command === "feature" ? (process.argv[4] ?? "").trim().toLowerCase() : "";
 
 if (!command || !allowed.has(command)) {
   console.error(usage);
   process.exit(1);
 }
-if (extraArg && command !== "deactivate") {
+if (command === "feature") {
+  if (!/^FEAT-\d{5}$/.test(featureId) || !["on", "off"].includes(featureState) || process.argv[5]) {
+    console.error("[IVI TRIGGER][ERROR] feature <FEAT-ID> on|off 형식으로 입력하세요.");
+    process.exit(1);
+  }
+} else if (extraArg && command !== "deactivate") {
   console.error(`[IVI TRIGGER][ERROR] ${command} does not take a target.`);
   process.exit(1);
 }
@@ -98,6 +108,8 @@ if (command === "start") {
   sends.push({ port: controlPort, body: { event: "ab", ratio: { a, b: 100 - a } } });
 } else if (command === "deactivate" && policyName) {
   sends.push({ port: controlPort, body: { event: command, policyName } });
+} else if (command === "feature") {
+  sends.push({ port: controlPort, body: { event: "feature", featureId, enabled: featureState === "on" } });
 } else {
   sends.push({ port: controlPort, body: { event: command } });
 }
@@ -105,6 +117,7 @@ if (command === "start") {
 const describe = (body) => {
   if (body.instance) return `event=${body.event} instance=${body.instance}`;
   if (body.event === "ab") return `event=ab ratio=${body.ratio.a}:${body.ratio.b}`;
+  if (body.event === "feature") return `event=feature featureId=${body.featureId} enabled=${body.enabled}`;
   if (body.policyName) return `event=${body.event} policyName=${JSON.stringify(body.policyName)} rule=default`;
   return `event=${body.event} rule=default`;
 };

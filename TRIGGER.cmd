@@ -22,6 +22,7 @@ echo   offer                p1 trial pass offer
 echo   deactivate NAME      p1 policy deactivated banner - active screen only, NAME is optional
 echo   deactivated-confirm  p1 deactivated banner OK touch - back to the initial screen
 echo   reset                reset all screens
+echo   feature ID on^|off   p1 Feature Flag (for example: feature FEAT-00022 off)
 echo   notification ^| kill ^| report ^| destination ^| distance-alert ^| icjc
 popd
 exit /b 1
