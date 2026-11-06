@@ -46,10 +46,10 @@ type FollowingDistanceDangerProps = {
     distanceText: string;
   };
   exiting?: boolean;
-  // "b": the B (Beginner Care, 3D A/B slot) card. "a-std": the A screen card
-  // (2D A/B slot), a plain route-banner style card. "a" (default) is the
-  // original card, used by p1.
-  variant?: "a" | "a-std" | "b";
+  // "b" (default): the B (Beginner Care) card, on every 3D screen (B slots
+  // and p1). "a-std": the A screen card (2D), a plain route-banner style card.
+  // (The original p1 card "a" was removed 2026-11-04: p1 = B since 2026-11-03.)
+  variant?: "a-std" | "b";
   // Current stage, for the B screen effects (null when the card unmounts).
   onStageChange?: (stage: Stage | null) => void;
   // B: the card (icon ring phase) and the danger glow behind it, written by
@@ -69,10 +69,10 @@ function stageFor(gapMeters: number): Stage {
   return "normal";
 }
 
-const STEPS: Array<{ id: Stage; label: string; range: string }> = [
-  { id: "normal", label: "정상", range: `${cautionBelowMeters}m 이상` },
-  { id: "caution", label: "주의", range: `${dangerBelowMeters}~${cautionBelowMeters}m` },
-  { id: "danger", label: "위험", range: `${dangerBelowMeters}m 미만` },
+const STEPS: Array<{ id: Stage; label: string }> = [
+  { id: "normal", label: "정상" },
+  { id: "caution", label: "주의" },
+  { id: "danger", label: "위험" },
 ];
 
 const COPY: Record<Stage, { title: string; body: string }> = {
@@ -98,7 +98,7 @@ const COPY_A_STD: Record<Stage, { word: string; action: string }> = {
 export default function FollowingDistanceDanger({
   warning,
   exiting = false,
-  variant = "a",
+  variant = "b",
   onStageChange,
   cardRef,
   glowRef,
@@ -118,7 +118,7 @@ export default function FollowingDistanceDanger({
   const stage = stageFor(exactGap);
   // Rounded down so the number never contradicts the stage (12.7 m is danger).
   const gap = Math.floor(exactGap);
-  const copy = variant === "b" ? COPY_B[stage] : COPY[stage];
+  const copy = COPY_B[stage];
 
   // Exiting counts as no stage, so the B effects leave with the card.
   useEffect(() => {
@@ -157,68 +157,10 @@ export default function FollowingDistanceDanger({
     );
   }
 
-  if (variant === "b") {
-    // B card: the original card with the Beginner Care Pass badge in place of
-    // the tag, bigger type, no chip ranges and no value label. A dock wrapper
-    // carries the position and enter/exit, so the danger glow behind the card
-    // moves with it; the glow breathes from the 3D frame loop (opacity only).
-    return (
-      <div
-        className="following-distance-danger hun-layer"
-        role="status"
-        aria-live="assertive"
-        aria-label={`${warning.statusText}. ${copy.body}`}
-      >
-        <div ref={cardRef} className={`fd-card-dock${exiting ? " fd-card-dock--exit" : ""}`}>
-          <div ref={glowRef} className="fd-card-glow" aria-hidden="true" />
-          <div
-            className="hun-card hun-card--fd-care"
-            data-tone={stage === "normal" ? "info" : stage}
-            data-pulse={stage === "danger"}
-            style={
-              {
-                "--display-ms": `${scenarioTiming.followingDistanceDisplayMs}ms`,
-              } as CSSProperties
-            }
-          >
-            <div className="hun-card__head">
-              <div className="hun-card__badge">
-                <WarningIcon />
-              </div>
-              <div className="hun-card__copy">
-                <span className="fd-care">
-                  <ShieldCheckIcon />
-                  Beginner Care Pass
-                </span>
-                <strong className="hun-card__title">{copy.title}</strong>
-                <span className="hun-card__text">{copy.body}</span>
-              </div>
-              <div className="hun-card__value">
-                <span className="hun-card__value-text">{gap}m</span>
-              </div>
-            </div>
-
-            <ol className="hun-steps">
-              {STEPS.map((step) => (
-                <li
-                  key={step.id}
-                  data-step={step.id}
-                  className={`hun-step${step.id === stage ? " hun-step--active" : ""}`}
-                >
-                  <span>{step.label}</span>
-                </li>
-              ))}
-            </ol>
-
-            <div className="hun-card__timer" aria-hidden="true">
-              <i />
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
+  // B card: Beginner Care Pass badge, stage title and body, the gap, and the
+  // three stage chips. A dock wrapper carries the position and enter/exit, so
+  // the danger glow behind the card moves with it; the glow breathes from the
+  // 3D frame loop (opacity only).
   return (
     <div
       className="following-distance-danger hun-layer"
@@ -226,46 +168,50 @@ export default function FollowingDistanceDanger({
       aria-live="assertive"
       aria-label={`${warning.statusText}. ${copy.body}`}
     >
-      <div
-        className={`hun-card hun-card--dock-right${exiting ? " hun-card--exit" : ""}`}
-        data-tone={stage === "normal" ? "info" : stage}
-        data-pulse={stage === "danger"}
-        style={
-          {
-            "--display-ms": `${scenarioTiming.followingDistanceDisplayMs}ms`,
-          } as CSSProperties
-        }
-      >
-        <div className="hun-card__head">
-          <div className="hun-card__badge">
-            <WarningIcon />
+      <div ref={cardRef} className={`fd-card-dock${exiting ? " fd-card-dock--exit" : ""}`}>
+        <div ref={glowRef} className="fd-card-glow" aria-hidden="true" />
+        <div
+          className="hun-card hun-card--fd-care"
+          data-tone={stage === "normal" ? "info" : stage}
+          data-pulse={stage === "danger"}
+          style={
+            {
+              "--display-ms": `${scenarioTiming.followingDistanceDisplayMs}ms`,
+            } as CSSProperties
+          }
+        >
+          <div className="hun-card__head">
+            <div className="hun-card__badge">
+              <WarningIcon />
+            </div>
+            <div className="hun-card__copy">
+              <span className="fd-care">
+                <ShieldCheckIcon />
+                Beginner Care Pass
+              </span>
+              <strong className="hun-card__title">{copy.title}</strong>
+              <span className="hun-card__text">{copy.body}</span>
+            </div>
+            <div className="hun-card__value">
+              <span className="hun-card__value-text">{gap}m</span>
+            </div>
           </div>
-          <div className="hun-card__copy">
-            <span className="hun-card__tag">전방 안전거리 3단계</span>
-            <strong className="hun-card__title">{copy.title}</strong>
-            <span className="hun-card__text">{copy.body}</span>
-          </div>
-          <div className="hun-card__value">
-            <span className="hun-card__value-text">{gap}m</span>
-            <span className="hun-card__value-label">앞차와 거리</span>
-          </div>
-        </div>
 
-        <ol className="hun-steps">
-          {STEPS.map((step) => (
-            <li
-              key={step.id}
-              data-step={step.id}
-              className={`hun-step${step.id === stage ? " hun-step--active" : ""}`}
-            >
-              <span>{step.label}</span>
-              <small>{step.range}</small>
-            </li>
-          ))}
-        </ol>
+          <ol className="hun-steps">
+            {STEPS.map((step) => (
+              <li
+                key={step.id}
+                data-step={step.id}
+                className={`hun-step${step.id === stage ? " hun-step--active" : ""}`}
+              >
+                <span>{step.label}</span>
+              </li>
+            ))}
+          </ol>
 
-        <div className="hun-card__timer" aria-hidden="true">
-          <i />
+          <div className="hun-card__timer" aria-hidden="true">
+            <i />
+          </div>
         </div>
       </div>
     </div>
