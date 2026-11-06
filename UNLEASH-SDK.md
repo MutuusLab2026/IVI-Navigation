@@ -197,8 +197,7 @@ git switch main
 
 ## 2차: Feature별 Flag 제어
 
-이번 절은 시나리오 1의 Feature Flag 계약을 정의한다. 최종 검증 결과와 결정 로그는
-구현 완료 뒤 이 절에 함께 갱신한다.
+이번 절은 시나리오 1의 Feature Flag 계약과 2026-11-06(KST) 로컬 검증 결과를 함께 기록한다.
 
 ### 계약
 
@@ -221,3 +220,57 @@ git switch main
 - `FEAT-00022` OFF: 전방 안전거리 경고 카드·단계 색상만 끄고 주행과 일반 경로 안내는 유지한다.
 - `FEAT-00024` OFF: 친절한 IC·JC 사전 안내만 끄고 일반 내비게이션 안내를 사용한다.
 - `FEAT-00023` OFF: IVI 화면 변화는 없으며 상태만 기록한다.
+
+### 검증 결과
+
+전제: Unleash `production`의 Flag 3개가 모두 ON이고, p1이 `driving`인 상태에서 관리자 API로 Flag를 바꿨다.
+
+| # | 판정 | 확인 내용 |
+| --- | --- | --- |
+| S1 | 통과(API·9초) | FEAT-00022 OFF가 p1에 1.76초에 반영. 9초 뒤에도 `state=driving`. `distance-alert`는 p1 409 `FEATURE_DISABLED` |
+| S2 | 통과(서버·코드) | FEAT-00024 OFF가 1.85초에 반영. `icjc`·`icjc-progress`는 p1 409 `FEATURE_DISABLED` |
+| S3 | 통과(API) | FEAT-00023 OFF가 1.79초에 반영. `state=driving` 유지 |
+| S4 | 통과(API) | FEAT-00022를 다시 ON하면 2.11초에 `true`. `state=driving` 유지 |
+| S5 | 통과(API) | 주행 중 `deactivate`는 409 `INVALID_STATE`(기존 규칙) |
+| S6 | 통과(API) | 웹 조작 없이 Unleash만 바꿔도 1.76~2.11초 안에 p1이 따라감 |
+| S7 | 미확인(통합) | SDK 불가 시 웹 힌트 직접 전달·기본 ON 경로는 코드/단위로 확인. 실제 Unleash 정지 브라우저 통합은 미실행 |
+| S8 | 통과(단위·로그) | `IVI_UNLEASH_MODE=off`에서 기존 응답 필드 유지, 3개 Feature가 `source=default reason=sdk-off`로 ON |
+| S9 | 통과(단위) | A/B 5:4·6:3, bootstrap, 폴백 테스트 23/23 통과. 9화면 실제 통합은 미실행 |
+
+추가 확인:
+
+- `npm.cmd run build` 통과.
+- `npm.cmd run test:unleash` 23/23 통과.
+- dispatcher를 경유한 수동 `distance-alert`·`icjc` 요청은 p1의 409를 기존 전달 실패 래핑으로 HTTP 502 `DELIVERY_FAILED`로 감쌌다. p1 자체 응답은 409다.
+- 검증 뒤 Flag 3개는 모두 ON으로 되돌렸다.
+- 브라우저 육안 확인은 하지 못했다. `http://127.0.0.1:4200`에서 S1·S2를 직접 확인한다.
+
+### 결정 로그
+
+- p1은 기능 상태를 별도 메모리로 두고, dispatcher가 SDK/힌트/기본값으로 조정한다. 상태 머신과 기능 상태를 섞지 않는다.
+- `reset`은 기능 상태를 바꾸지 않는다. SDK `off`에서도 기본값으로 되돌리지 않아 동작이 단순하다.
+- SDK를 쓸 수 없으면 마지막 웹 힌트, 힌트도 없으면 ON을 쓴다. SDK가 준비됐다가 끊기면 마지막 SDK 값을 유지한다(`sdk-stale`).
+- 웹 힌트 뒤 `IVI_FEATURE_SETTLE_MS`(기본 3000ms) 동안은 SDK의 늦은 반대값을 무시한다.
+- `FEAT-00023`은 IVI에 시각 요소가 없어 상태만 기록한다.
+- `care_00023_flag`는 플랫폼 시드에 없는 제안 이름이다.
+- 정책 전체 해제는 `deactivate` 하나로 유지하고, Feature별 해제와 섞지 않는다.
+
+### 한계와 주의
+
+- Flag는 정책과 무관하게 Feature 단위다. 데모는 활성 정책이 하나라는 전제다.
+- 운전 리포트의 IC·JC 횟수는 아직 상수다. 기능 OFF 구간의 리포트 표시는 미결정이다.
+- Kill Switch와 Feature Flag의 상호작용, 활성화 배너의 기능 카드 흐림은 범위 밖이다.
+- 참고 플랫폼의 fail-closed와 달리 이 데모는 시연 안정성을 위해 “알 수 없으면 ON”을 쓴다.
+- `evaluateFeature`는 SDK 결과를 단일 진실로 쓰지만, A/B 변형 탐색 전 `hasOnlyUserIdStickiness` 확인은 남아 있다.
+- 메트릭 노출 수는 Admin metrics 404로 확인하지 못했다. 보고서에서 “보고된다”고 주장하지 않는다.
+
+### 되돌리는 법
+
+```powershell
+cd "C:\Users\USER\Desktop\100_Ongoing_Projects\101_Feature_Flag\001_IVI\IVI-Navigation"
+git revert <보고서 커밋>
+```
+
+- SDK만 끄려면 `.env.local`의 `IVI_UNLEASH_MODE=off`로 바꾸거나 변수를 지운다.
+- 만든 Flag를 지우려면 Unleash에서 `care_00022_signal`, `care_00023_flag`, `ivi_00024_guide`를 삭제한다.
+- `DISPATCH` 로그에서 `source=sdk|push|default`, `reason=sdk-off|sdk-stale|flag-missing`을 확인할 수 있다.
