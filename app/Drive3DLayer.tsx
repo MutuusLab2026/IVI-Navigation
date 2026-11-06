@@ -77,6 +77,9 @@ type Drive3DLayerProps = {
   playbackStartMs: number;
   // The following-distance alert is currently shown.
   followingAlertActive: boolean;
+  // Feature FEAT-00022: when off the route keeps its normal colour and no
+  // following-distance cue is drawn, even if a stage was seen before.
+  followingDistanceEnabled?: boolean;
   // The IC/JC guidance is shown (starts the lane change if it has not yet).
   icjcActive: boolean;
   // Scenario time (ms) at which the drive stops moving (end of the drive).
@@ -393,6 +396,7 @@ export default function Drive3DLayer({
   playbackKey,
   playbackStartMs,
   followingAlertActive,
+  followingDistanceEnabled = true,
   icjcActive,
   playbackEndMs,
   onGuidanceChange,
@@ -421,6 +425,8 @@ export default function Drive3DLayer({
   // Read inside the frame loop so toggling it never restarts the drive.
   const alertActiveRef = useRef(followingAlertActive);
   alertActiveRef.current = followingAlertActive;
+  const followingDistanceEnabledRef = useRef(followingDistanceEnabled);
+  followingDistanceEnabledRef.current = followingDistanceEnabled;
   const icjcActiveRef = useRef(icjcActive);
   icjcActiveRef.current = icjcActive;
   const stopRequestedRef = useRef(stopRequested);
@@ -999,7 +1005,9 @@ export default function Drive3DLayer({
         // distance card) rather than the lead car's drawn position, so the lane
         // colour and the card change together (the car tracks the curve
         // closely, see leadCarTargetRel).
-        const stageNow = distanceStageFor(leadInLane ? leadPlannedGap : null);
+        const stageNow = followingDistanceEnabledRef.current
+          ? distanceStageFor(leadInLane ? leadPlannedGap : null)
+          : "normal";
         // B (Beginner Care): the card stage drives the effects. While it is
         // danger, one breathing phase is computed here and written to every
         // danger effect (ribbon, screen frame, card glow, road chevron).

@@ -13,6 +13,7 @@ import icjcPreview from "../config/icjc-preview.json";
 import scenarioTiming from "../config/scenario-timing.json";
 import drive3dConfig from "../config/drive-3d.json";
 import Drive3DLayer, { type BeginnerCareRefs, type Drive3DStatus } from "./Drive3DLayer";
+import { useFeatureFlags } from "./featureFlags";
 import DrivingReport, { type DrivingReportData } from "./DrivingReport";
 import DecorativeTouchLayer, {
   type DecorativeTouchVariant,
@@ -160,6 +161,9 @@ type AppProps = {
 };
 
 export default function App({ view = "3d", instance = "" }: AppProps) {
+  const { features, applyFeatures } = useFeatureFlags();
+  const followingDistanceEnabled = features["FEAT-00022"];
+  const icjcEnabled = features["FEAT-00024"];
   const [scenario, setScenario] = useState<ScenarioState>("default");
   const [navigationGuidance, setNavigationGuidance] =
     useState<NavigationGuidanceData>(guidancePreview);
@@ -209,6 +213,14 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       setFdFlash((count) => count + 1);
     }
   }, []);
+  // Turning the following-distance feature off drops the current card stage so
+  // the B cue, road colour and card glow return to the normal drive at once.
+  useEffect(() => {
+    if (followingDistanceEnabled) return;
+    fdStageRef.current = null;
+    setFdStage(null);
+    setFdTone("caution");
+  }, [followingDistanceEnabled]);
   const handlePlaybackStop = useCallback(
     ({
       durationSeconds,
@@ -286,18 +298,27 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
         setCurrentView(event.data);
       }
     };
+    const updateFeatures = (event: MessageEvent<string>) => {
+      try {
+        applyFeatures(JSON.parse(event.data) as unknown);
+      } catch {
+        // Keep the last known flags when the payload is not JSON.
+      }
+    };
     events.addEventListener("scenario", updateScenario as EventListener);
     events.addEventListener("transient-exit", startTransientExit as EventListener);
     events.addEventListener("view", updateView as EventListener);
+    events.addEventListener("features", updateFeatures as EventListener);
     return () => {
       // The server's `policy-name` event (policy Operation Web turned off) is
       // not shown: the notice title always names Beginner Care Pass.
       events.removeEventListener("scenario", updateScenario as EventListener);
       events.removeEventListener("transient-exit", startTransientExit as EventListener);
       events.removeEventListener("view", updateView as EventListener);
+      events.removeEventListener("features", updateFeatures as EventListener);
       events.close();
     };
-  }, []);
+  }, [applyFeatures]);
 
   const postTouchAction = async (
     path: string,
@@ -351,11 +372,11 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
     scenario === "following-distance-alert" ||
     scenario === "feature-problem-notification" ||
     isKillFlowAfterStop;
-  const icjc = useIcJcStage(scenario === "icjc-approach", icjcPreview, navigationGuidance.icjcRemainingMeters);
+  const icjc = useIcJcStage(icjcEnabled && scenario === "icjc-approach", icjcPreview, navigationGuidance.icjcRemainingMeters);
   // Blue IC/JC banner while approaching and entering; once passed, the normal
   // banner (next road) is shown again.
-  const showIcJcBanner = scenario === "icjc-approach" && icjc.stage !== "complete";
-  const icjcComplete = scenario === "icjc-approach" && icjc.stage === "complete";
+  const showIcJcBanner = icjcEnabled && scenario === "icjc-approach" && icjc.stage !== "complete";
+  const icjcComplete = icjcEnabled && scenario === "icjc-approach" && icjc.stage === "complete";
   // Once the IC/JC guidance is complete the IC counts as passed for the rest of
   // the drive: the banner moves on to the next guidance point instead of the
   // IC it has just confirmed ("170 m 판교 IC"). All screens (A/B/p1).
@@ -381,11 +402,11 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       window.clearTimeout(endTimer);
     };
   }, [icjcComplete]);
-  const showIcjcDoneCard = icjcDoneHold !== null && (icjcComplete || scenario === "driving");
+  const showIcjcDoneCard = icjcEnabled && icjcDoneHold !== null && (icjcComplete || scenario === "driving");
   // B road cue (target lane + chevrons) reads the stage from the frame loop.
   useEffect(() => {
-    icjcStageRef.current = scenario === "icjc-approach" ? icjc.stage : null;
-  }, [scenario, icjc.stage]);
+    icjcStageRef.current = icjcEnabled && scenario === "icjc-approach" ? icjc.stage : null;
+  }, [scenario, icjc.stage, icjcEnabled]);
   const playbackKey = "standard-driving";
   // Back on the home screen after a drive (report closed or reset), the 3D view
   // starts over from the start position.
@@ -477,7 +498,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       <div
         className="scene-layers"
         data-guidance-mode={isDriving ? "straight-preview" : "hidden"}
-        data-fd-stage={beginnerCare ? fdStage ?? "off" : undefined}
+        data-fd-stage={beginnerCare ? (followingDistanceEnabled ? fdStage ?? "off" : "off") : undefined}
       >
         {/* The wall shows nine screens in one browser process. Each Google
             vector map takes a WebGL context next to the virtual 3D view, so
@@ -502,6 +523,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             onProgressChange={handleProgressChange}
             onPlaybackStop={handlePlaybackStop}
             onIcjcApproach={handleIcjcApproach}
+            icjcEnabled={icjcEnabled}
             playbackStartMs={playbackStartMs}
           />
         )}
@@ -513,8 +535,9 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
           <Drive3DLayer
             playbackKey={`${playbackKey}-${driveCycle}`}
             playbackStartMs={playbackStartMs}
-            followingAlertActive={scenario === "following-distance-alert"}
-            icjcActive={scenario === "icjc-approach"}
+            followingAlertActive={followingDistanceEnabled && scenario === "following-distance-alert"}
+            icjcActive={icjcEnabled && scenario === "icjc-approach"}
+            followingDistanceEnabled={followingDistanceEnabled}
             playbackEndMs={playbackEndMs}
             onGuidanceChange={setNavigationGuidance}
             onProgressChange={handleProgressChange}
@@ -539,7 +562,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
         {/* B screen effect layer over the driving map (below the shell and
             the guidance): frame glow + vignette. Static stage opacity in CSS;
             during danger the 3D frame loop writes the breathing opacity. */}
-        {beginnerCare && (
+        {beginnerCare && followingDistanceEnabled && (
           <div
             ref={fdFxRef}
             className="fd-fx"
@@ -557,10 +580,10 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
           </div>
         )}
         {/* B IC/JC: right-edge blue guide while approaching (K1 §1.2). */}
-        {beginnerCare && scenario === "icjc-approach" && icjc.stage === "approach" && (
+        {beginnerCare && icjcEnabled && scenario === "icjc-approach" && icjc.stage === "approach" && (
           <div className="icjc-edge" aria-hidden="true" />
         )}
-        {beginnerCare && fdFlash > 0 && (
+        {beginnerCare && followingDistanceEnabled && fdFlash > 0 && (
           <div key={fdFlash} className="fd-fx fd-fx--flash" aria-hidden="true">
             <div className="fd-fx__frame" />
           </div>
@@ -768,7 +791,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
           />
         )}
 
-        {scenario === "following-distance-alert" && (
+        {followingDistanceEnabled && scenario === "following-distance-alert" && (
           <FollowingDistanceDanger
             warning={followingDistancePreview}
             exiting={transientExitScenario === "following-distance-alert"}
