@@ -164,6 +164,8 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
   // Cards list only the Beginner Care features that are ON (offer, applied,
   // active); the deactivation notice lists the ones that were ON when the
   // policy was turned off.
+  // Feature the Kill Switch cards name (server `kill-feature` event).
+  const [killFeatureName, setKillFeatureName] = useState<string | null>(null);
   const careFeatures = careFeaturesOn(features);
   const deactivatedCareFeatures = careFeaturesOf(deactivatedFeatures);
   const deactivatedActionRect = policyDeactivatedActionRect(deactivatedCareFeatures.length);
@@ -327,6 +329,15 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       }
     };
     events.addEventListener("policy-features", updatePolicyFeatures as EventListener);
+    const updateKillFeature = (event: MessageEvent<string>) => {
+      try {
+        const value = JSON.parse(event.data) as { name?: unknown } | null;
+        setKillFeatureName(value && typeof value.name === "string" && value.name ? value.name : null);
+      } catch {
+        setKillFeatureName(null);
+      }
+    };
+    events.addEventListener("kill-feature", updateKillFeature as EventListener);
     return () => {
       // The server's `policy-name` event (policy Operation Web turned off) is
       // not shown: the notice title always names Beginner Care Pass.
@@ -335,6 +346,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       events.removeEventListener("view", updateView as EventListener);
       events.removeEventListener("features", updateFeatures as EventListener);
       events.removeEventListener("policy-features", updatePolicyFeatures as EventListener);
+      events.removeEventListener("kill-feature", updateKillFeature as EventListener);
       events.close();
     };
   }, [applyFeatures, applyDeactivatedFeatures]);
@@ -816,6 +828,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
 
         {killFlowStage && (
           <KillFlowCard
+            featureName={killFeatureName}
             stage={killFlowStage}
             exiting={transientExitScenario === "kill-applied"}
           />

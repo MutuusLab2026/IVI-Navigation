@@ -50,9 +50,11 @@ const COMMON_EVENTS = Object.freeze([
 ]);
 const COMMON_EVENT_SET = new Set(COMMON_EVENTS);
 const ALLOWED_EVENTS = new Set(["start", "ab", "feature", ...COMMON_EVENTS]);
-const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName", "flag", "featureId", "enabled"]);
+const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName", "flag", "featureId", "enabled", "featureName"]);
 // `deactivate` only: name of the policy Operation Web turned off (banner text).
 const POLICY_NAME_MAX = 120;
+// `notification` only: the Feature the Kill Switch is about (card wording).
+const FEATURE_NAME_MAX = 60;
 const FLAG_MAX = 120;
 const FLAG_PATTERN = /^AB\.[A-Za-z0-9_.-]+$/;
 const FEATURE_ID_PATTERN = /^FEAT-\d{5}$/;
@@ -211,6 +213,7 @@ function parseTriggerBody(body) {
   }
 
   let featureId;
+  let featureName;
   let enabled;
   if (event === "feature") {
     if (variant || instance || body.ratio !== undefined || body.flag !== undefined || body.policyName !== undefined) {
@@ -227,8 +230,29 @@ function parseTriggerBody(body) {
       throw new HttpError(400, "INVALID_FEATURE", '"enabled" must be a boolean');
     }
     enabled = body.enabled;
-  } else if (body.featureId !== undefined || body.enabled !== undefined) {
-    throw new HttpError(400, "INVALID_REQUEST", '"featureId" and "enabled" are only valid with event "feature"');
+  } else if (event === "notification") {
+    // Kill Switch request: optionally names the Feature so the cards can say which one.
+    if (body.enabled !== undefined) {
+      throw new HttpError(400, "INVALID_REQUEST", '"enabled" is only valid with event "feature"');
+    }
+    if (body.featureId !== undefined) {
+      if (typeof body.featureId !== "string" || !FEATURE_ID_PATTERN.test(body.featureId.trim())) {
+        throw new HttpError(400, "INVALID_FEATURE", `"featureId" must match ${FEATURE_ID_PATTERN}`);
+      }
+      featureId = body.featureId.trim();
+    }
+    if (body.featureName !== undefined) {
+      if (typeof body.featureName !== "string") {
+        throw new HttpError(400, "INVALID_REQUEST", '"featureName" must be a string');
+      }
+      const name = body.featureName.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+      if (name.length > FEATURE_NAME_MAX) {
+        throw new HttpError(400, "INVALID_REQUEST", `"featureName" must be at most ${FEATURE_NAME_MAX} characters`);
+      }
+      featureName = name || undefined;
+    }
+  } else if (body.featureId !== undefined || body.enabled !== undefined || body.featureName !== undefined) {
+    throw new HttpError(400, "INVALID_REQUEST", '"featureId" and "enabled" are only valid with event "feature" ("featureId" and "featureName" also with "notification")');
   }
 
   let ratio;
@@ -283,11 +307,11 @@ function parseTriggerBody(body) {
     policyName = body.policyName.trim() || undefined;
   }
 
-  return { event, variant, instance, ratio, policyName, flag, featureId, enabled };
+  return { event, variant, instance, ratio, policyName, flag, featureId, featureName, enabled };
 }
 
 async function buildPlan({ body, topology, unleash }) {
-  const { event, variant, instance, ratio, policyName, flag, featureId, enabled } = parseTriggerBody(body);
+  const { event, variant, instance, ratio, policyName, flag, featureId, featureName, enabled } = parseTriggerBody(body);
   if (!ALLOWED_EVENTS.has(event)) {
     throw new HttpError(400, "UNSUPPORTED_EVENT", `Unsupported event: ${event}`, {
       supportedEvents: [...ALLOWED_EVENTS],
@@ -446,6 +470,9 @@ async function buildPlan({ body, topology, unleash }) {
       targets: [topology.primary],
       targetLabel: { rule: "primary", instance: topology.primary.id },
       ...(policyName ? { extra: { policyName } } : {}),
+      ...(event === "notification" && (featureId || featureName)
+        ? { extra: { ...(featureId ? { featureId } : {}), ...(featureName ? { featureName } : {}) } }
+        : {}),
     };
   }
 
@@ -614,7 +641,7 @@ async function sendHealth(response, topology, unleash, runtime) {
   sendJson(response, 200, {
     ok: true,
     dispatcher: "ok",
-    capabilities: ["ab-flag", "feature-flag"],
+    capabilities: ["ab-flag", "feature-flag", "kill-feature"],
     unleash: unleash.status(),
     lastAbAssignment: runtime.lastAbAssignment,
     features: [...runtime.featureStates.values()].map((state) => ({

@@ -38,9 +38,12 @@ async function createHarness(unleash) {
     ...instance,
     url: `http://127.0.0.1:${screenPort}`,
   }));
+  // primary도 테스트 화면으로 돌린다. 그렇지 않으면 feature·notification 같은 primary 대상 이벤트가
+  // 같은 PC에서 실행 중인 실제 IVI(4200)로 나간다.
   const topology = {
     ...base,
     dispatcher: { ...base.dispatcher, host: "127.0.0.1", controlPort: 0 },
+    primary: { ...base.primary, url: `http://127.0.0.1:${screenPort}` },
     instances,
     all: instances,
   };
@@ -128,7 +131,7 @@ test("SDK assignment is mapped to screen views and exposed on health", async (t)
 
   const healthResponse = await fetch(`${harness.baseUrl}/health`);
   const health = await healthResponse.json();
-  assert.deepEqual(health.capabilities, ["ab-flag", "feature-flag"]);
+  assert.deepEqual(health.capabilities, ["ab-flag", "feature-flag", "kill-feature"]);
   assert.equal(health.unleash.ready, true);
   assert.equal(health.lastAbAssignment.source, "sdk");
   assert.equal(health.lastAbAssignment.flag, "AB.FEAT-99999.1");
@@ -153,4 +156,34 @@ test("flag is rejected outside ab and accepts only the AB namespace", async (t) 
   });
   assert.equal(wrongFlag.response.status, 400);
   assert.equal(wrongFlag.payload.error, "INVALID_REQUEST");
+});
+
+test("notification may name the Kill Switch Feature and rejects other extras", async (t) => {
+  const unleasher = createUnleashEvaluator({ mode: "off" });
+  const harness = await createHarness(unleasher);
+  t.after(() => harness.close());
+
+  const named = await postTrigger(harness.baseUrl, {
+    event: "notification",
+    featureId: "FEAT-00026",
+    featureName: "  차선 중앙 \n유지  ",
+  });
+  assert.equal(named.response.status, 200);
+  const forwarded = harness.received.at(-1);
+  assert.equal(forwarded.event, "notification");
+  assert.equal(forwarded.featureId, "FEAT-00026");
+  assert.equal(forwarded.featureName, "차선 중앙 유지");
+
+  const plain = await postTrigger(harness.baseUrl, { event: "notification" });
+  assert.equal(plain.response.status, 200);
+  assert.deepEqual(harness.received.at(-1), { event: "notification" });
+
+  const badId = await postTrigger(harness.baseUrl, { event: "notification", featureId: "nope" });
+  assert.equal(badId.response.status, 400);
+  const withEnabled = await postTrigger(harness.baseUrl, { event: "notification", featureId: "FEAT-00026", enabled: true });
+  assert.equal(withEnabled.response.status, 400);
+  const tooLong = await postTrigger(harness.baseUrl, { event: "notification", featureName: "가".repeat(61) });
+  assert.equal(tooLong.response.status, 400);
+  const offerWithName = await postTrigger(harness.baseUrl, { event: "offer", featureName: "x" });
+  assert.equal(offerWithName.response.status, 400);
 });

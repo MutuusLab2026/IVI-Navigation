@@ -79,6 +79,10 @@ const preNoticeDrivingStates = new Set(
   [...drivingStates].filter((state) => state !== "feature-problem-notification"),
 );
 const reportReadyStates = new Set(["destination-overview", "safe-default"]);
+// The Kill Switch request (`notification`) is accepted while driving and also
+// while driving on after a Kill Switch (safe-default-driving), so another
+// Feature can be killed in the same drive.
+const killRequestStates = new Set([...drivingStates, "safe-default-driving"]);
 const triggerRules = new Map([
   ["offer", { from: "default", to: "offer" }],
   ["offer-manual", { from: "default", to: "offer" }],
@@ -87,7 +91,7 @@ const triggerRules = new Map([
   ["start", { from: new Set(["default", "safe-default", "destination-overview"]), to: "driving" }],
   ["distance-alert", { from: preNoticeDrivingStates, to: "following-distance-alert" }],
   ["icjc", { from: preNoticeDrivingStates, to: "icjc-approach" }],
-  ["notification", { from: drivingStates, to: "feature-problem-notification" }],
+  ["notification", { from: killRequestStates, to: "feature-problem-notification" }],
   ["destination", { from: preNoticeDrivingStates, to: "destination-overview" }],
   // Manual Kill from the destination screen only. Scenario 1 (p1) applies the
   // Kill Switch itself once the car has stopped for the feature-problem notice
@@ -333,6 +337,21 @@ function policyNameMessage() {
   return `event: policy-name\ndata: ${JSON.stringify(deactivatedPolicyName ?? "")}\n\n`;
 }
 
+// Feature the current Kill Switch flow is about (`notification` may carry
+// `featureId` / `featureName`; the cards name it). null → generic wording.
+let killFeature = null;
+function normalizeKillFeature(payload) {
+  const id = typeof payload.featureId === "string" && /^FEAT-\d{5}$/.test(payload.featureId.trim()) ? payload.featureId.trim() : null;
+  const name = typeof payload.featureName === "string"
+    ? payload.featureName.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60)
+    : "";
+  if (!id && !name) return null;
+  return { id, name: name || null };
+}
+function killFeatureMessage() {
+  return `event: kill-feature\ndata: ${JSON.stringify(killFeature)}\n\n`;
+}
+
 // Features that were ON when the policy was turned off. The deactivation
 // notice lists only these (a Feature switched off earlier is not promised or
 // taken away again). Sent with the policy name, before the `deactivated` event.
@@ -451,6 +470,7 @@ const server = createServer(async (request, response) => {
     response.write(`event: scenario\ndata: ${currentState}\n\n`);
     response.write(`event: view\ndata: ${currentView}\n\n`);
     response.write(featureFlagsMessage());
+    if (killFeature) response.write(killFeatureMessage());
     request.on("close", () => clients.delete(response));
     return;
   }
@@ -533,8 +553,13 @@ const server = createServer(async (request, response) => {
       if (eventName === "reset") {
         clearActivationAppliedTimer();
         clearAutoDriveTimer();
+        killFeature = null;
       }
       if (eventName === "kill") safeDefaultReceived = true;
+      if (eventName === "notification") {
+        killFeature = normalizeKillFeature(payload);
+        for (const client of clients) client.write(killFeatureMessage());
+      }
       if (eventName === "destination") playbackStopHandled = true;
       if (["reset", "destination", "kill", "report"].includes(eventName)) {
         clearDrivingSequenceTimers();

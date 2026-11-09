@@ -227,6 +227,11 @@ git switch main
 - 제안·적용 카드의 배경 그림에는 세 개짜리 칸이 들어 있어, 칸을 덮고 켜진 개수로 다시 그린다(가운데 정렬).
 - 정책 해제 안내는 `deactivate`를 받은 시점에 켜져 있던 기능 목록을 서버가 SSE `policy-features`로 보내 그대로 보여 준다. 통신 계약의 필드는 늘지 않는다.
 
+### Kill Switch를 한 번 더 (2026-11-09)
+
+- `notification`(Kill Switch 요청)은 주행 중뿐 아니라 Kill Switch 적용 뒤 정상 주행 중(`safe-default-driving`)에도 받는다. 다른 Feature로 한 번 더 Kill Switch를 진행할 수 있다. 정차 안내부터 전환 완료까지 처리 중(`feature-problem-notification` 이후 `kill-applying`, `kill-applied`)에는 새 `notification`을 받지 않는다.
+- `notification`에 `featureId`(`FEAT-NNNNN`)와 `featureName`(최대 60자)을 선택으로 실을 수 있다. 서버가 SSE `kill-feature`로 알려 정차 안내·적용 중·전환 완료 카드가 그 기능 이름을 넣어 안내한다. 이름이 없으면 기존 문구를 쓴다. dispatcher `/health`의 `capabilities`에 `kill-feature`가 추가됐다.
+
 ### 검증 결과
 
 전제: Unleash `production`의 Flag 3개가 모두 ON이고, p1이 `driving`인 상태에서 관리자 API로 Flag를 바꿨다.
