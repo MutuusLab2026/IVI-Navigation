@@ -128,6 +128,8 @@ export function buildMap3d(world: MapWorld, wall: boolean, rows?: BuildRows): Ma
     // transparent ground shading under decks: before the route overlays
     underShadow: trans(C.underShadow, -50, C.underShadowOpacity),
     solid: solid(), bld: solid(),
+    bridgeSolid: solid(), bridgeShadow: trans(C.underShadow, -50, C.underShadowOpacity),
+    bridgeYellow: deckline(C.yellow),
     deckWhite: deckline(C.white), deckYellow: deckline(C.yellow),
   };
   const areaLayer: Record<string, Layer> = {
@@ -255,20 +257,20 @@ export function buildMap3d(world: MapWorld, wall: boolean, rows?: BuildRows): Ma
     for (let i = 0; i < P.length - 1; i++) {
       if (Z[i] < 0.25 && Z[i + 1] < 0.25) continue;
       const za = Z[i], zb = Z[i + 1];
-      L.solid.quad([...Lf[i], za], [...Rt[i], za], [...Rt[i + 1], zb], [...Lf[i + 1], zb], asphaltTop);
+      L.bridgeSolid.quad([...Lf[i], za], [...Rt[i], za], [...Rt[i + 1], zb], [...Lf[i + 1], zb], asphaltTop);
       const t = nrm(sub(P[i + 1], P[i])), n: Pt = [t[1], -t[0]];
-      L.solid.quad([...Lf[i], za - sk], [...Lf[i], za], [...Lf[i + 1], zb], [...Lf[i + 1], zb - sk], shade(C.concrete, -n[0], -n[1], 0));
-      L.solid.quad([...Rt[i], za - sk], [...Rt[i + 1], zb - sk], [...Rt[i + 1], zb], [...Rt[i], za], shade(C.concrete, n[0], n[1], 0));
-      L.solid.quad([...Lf[i], za - sk], [...Lf[i + 1], zb - sk], [...Rt[i + 1], zb - sk], [...Rt[i], za - sk], shade(C.concrete, 0, 0, -1));
-      wallStrip(L.solid, [[...Lf[i], za], [...Lf[i + 1], zb]], [n, n], 0.8, 0.22);
-      wallStrip(L.solid, [[...Rt[i], za], [...Rt[i + 1], zb]], [n, n], 0.8, 0.22);
+      L.bridgeSolid.quad([...Lf[i], za - sk], [...Lf[i], za], [...Lf[i + 1], zb], [...Lf[i + 1], zb - sk], shade(C.concrete, -n[0], -n[1], 0));
+      L.bridgeSolid.quad([...Rt[i], za - sk], [...Rt[i + 1], zb - sk], [...Rt[i + 1], zb], [...Rt[i], za], shade(C.concrete, n[0], n[1], 0));
+      L.bridgeSolid.quad([...Lf[i], za - sk], [...Lf[i + 1], zb - sk], [...Rt[i + 1], zb - sk], [...Rt[i], za - sk], shade(C.concrete, 0, 0, -1));
+      wallStrip(L.bridgeSolid, [[...Lf[i], za], [...Lf[i + 1], zb]], [n, n], 0.8, 0.22);
+      wallStrip(L.bridgeSolid, [[...Rt[i], za], [...Rt[i + 1], zb]], [n, n], 0.8, 0.22);
       const hw = 0.09, c0 = P[i], c1 = P[i + 1];
       for (const o of nLanes > 2 ? [-0.18, 0.18] : [0]) {
-        L.deckYellow.quad([c0[0] + n[0] * (o - hw), c0[1] + n[1] * (o - hw), za + 0.02], [c0[0] + n[0] * (o + hw), c0[1] + n[1] * (o + hw), za + 0.02],
+        L.bridgeYellow.quad([c0[0] + n[0] * (o - hw), c0[1] + n[1] * (o - hw), za + 0.02], [c0[0] + n[0] * (o + hw), c0[1] + n[1] * (o + hw), za + 0.02],
           [c1[0] + n[0] * (o + hw), c1[1] + n[1] * (o + hw), zb + 0.02], [c1[0] + n[0] * (o - hw), c1[1] + n[1] * (o - hw), zb + 0.02]);
       }
       const off = [-za * 0.25, za * 0.12];
-      L.underShadow.quad([Lf[i][0] + off[0], Lf[i][1] + off[1], 0.03], [Rt[i][0] + off[0], Rt[i][1] + off[1], 0.03],
+      L.bridgeShadow.quad([Lf[i][0] + off[0], Lf[i][1] + off[1], 0.03], [Rt[i][0] + off[0], Rt[i][1] + off[1], 0.03],
         [Rt[i + 1][0] + off[0], Rt[i + 1][1] + off[1], 0.03], [Lf[i + 1][0] + off[0], Lf[i + 1][1] + off[1], 0.03]);
     }
     // piers every ~32 m where the deck is high
@@ -277,15 +279,24 @@ export function buildMap3d(world: MapWorld, wall: boolean, rows?: BuildRows): Ma
       const p = path.at(a);
       if (p.z < 3.2) continue;
       const rot = Math.atan2(p.ty, p.tx);
-      if (w > 20) { for (const o of [-w / 4, w / 4]) box(L.solid, p.x + p.ty * o, p.y - p.tx * o, 0, p.z - 1.1, 0.9, 0.9, C.concrete, rot); }
-      else box(L.solid, p.x, p.y, 0, p.z - 1.1, 0.9, w * 0.3, C.concrete, rot);
+      if (w > 20) { for (const o of [-w / 4, w / 4]) box(L.bridgeSolid, p.x + p.ty * o, p.y - p.tx * o, 0, p.z - 1.1, 0.9, 0.9, C.concrete, rot); }
+      else box(L.bridgeSolid, p.x, p.y, 0, p.z - 1.1, 0.9, w * 0.3, C.concrete, rot);
     }
   }
   const roadLayer = (r: Road) =>
     r.estate ? L.estate : r.cls === "local" ? L.local : r.cls === "collector" ? L.collector : r.cls === "arterial" ? L.arterial : L.hwCity;
   let nRoads = 0;
   const roadInfo: RoadInfo[] = [];
-  for (const r of world.roads) {
+  for (const sourceRoad of world.roads) {
+    // Refine only underpass boundaries; sparse vertices cut approaches early.
+    let r = sourceRoad;
+    if (r.grade === "under" && r.id !== "H4") {
+      const p = new Path(r.pts);
+      const pts: Pt[] = [];
+      for (let st = 0; st < p.L; st += 2) { const q = p.at(st); pts.push([q.x, q.y]); }
+      pts.push(r.pts[r.pts.length - 1]);
+      r = { ...r, pts };
+    }
     const Zr = roadZ(r), cut = cutMask(r);
     roadInfo.push({ r, Zr, cut });
     nRoads++;
@@ -329,8 +340,14 @@ export function buildMap3d(world: MapWorld, wall: boolean, rows?: BuildRows): Ma
     // into the corridor and, drawn as a transparent overlay, darkened the
     // expressway lanes where the drive passes over the underpass (s ~120).
     if (cut) for (let i = 1; i < r.pts.length; i++) if (cut[i] !== cut[i - 1]) {
-      const a = cut[i] ? r.pts[i - 1] : r.pts[i], b = cut[i] ? r.pts[i] : r.pts[i - 1], t = nrm(sub(b, a)), n = [t[1], -t[0]], hw = w / 2;
+      const a = cut[i] ? r.pts[i - 1] : r.pts[i], b = cut[i] ? r.pts[i] : r.pts[i - 1], t = nrm(sub(b, a)), n: Pt = [t[1], -t[0]], hw = w / 2;
       const a0: Pt = [a[0] - t[0] * 6, a[1] - t[1] * 6];
+      // Retaining walls distinguish an underpass from an unfinished road.
+      for (const side of [-1, 1]) {
+        const off = side * (hw + 0.25);
+        wallStrip(L.solid, [[a0[0] + n[0] * off, a0[1] + n[1] * off, 0],
+          [a[0] + n[0] * off, a[1] + n[1] * off, 0]], [n, n], 0.8, 0.3);
+      }
       L.underShadow.quad([a0[0] - n[0] * hw, a0[1] - n[1] * hw, 0.03], [a0[0] + n[0] * hw, a0[1] + n[1] * hw, 0.03],
         [a[0] + n[0] * hw, a[1] + n[1] * hw, 0.03], [a[0] - n[0] * hw, a[1] - n[1] * hw, 0.03]);
     }
@@ -660,6 +677,12 @@ export function buildMap3d(world: MapWorld, wall: boolean, rows?: BuildRows): Ma
     }
   }
 
-  for (const l of Object.values(L)) l.build(root, chunks, rows ? (_x, y) => keepY(y) : undefined);
+  for (const [name, l] of Object.entries(L)) {
+    const first = chunks.length;
+    l.build(root, chunks, rows ? (_x, y) => keepY(y) : undefined);
+    if (name.startsWith("bridge")) {
+      for (let i = first; i < chunks.length; i++) chunks[i].object.userData.hideAfterIcjc = true;
+    }
+  }
   return { root, chunks, stats: { roads: nRoads, buildings: nB, trees: nTrees, chunks: chunks.length }, roadInfo };
 }

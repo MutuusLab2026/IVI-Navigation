@@ -428,8 +428,9 @@ export function createTrafficSim(payload: TrafficPayload, seed = TR.seed, checks
     while (T + dt <= t + 1e-9 && n < 2400) { step(); n++; }
     if (n === 2400) T = t;   // a long gap (hidden tab): skip ahead
   };
-  // Fraction between the previous and the current step for time t.
-  const alpha = (t: number) => Math.min(1, Math.max(0, 1 - (T - t) / dt));
+  // Interpolate the last completed step using the remaining accumulator.
+  // T <= t: adding 1 here clamps every frame to the current position.
+  const alpha = (t: number) => Math.min(1, Math.max(0, (t - T) / dt));
 
   // Before a car pulls out from a shoulder: cars that would meet any of the
   // tracks (or end up between the ego and the lead, `between`) within the
