@@ -666,6 +666,9 @@ export function createDispatcher({
         hint: null,
         pending: null,
         lastSdk: null,
+        // When the SDK value last CHANGED (ms). Used to decide whether the web's last command or the
+        // SDK value is the newer decision (see resolveFeatureState).
+        lastSdkChangedAt: 0,
         sdkWasAvailable: false,
         desired: true,
         source: "default",
@@ -755,10 +758,27 @@ export function createDispatcher({
     );
   }
 
+  // Which value does p1 follow for one Feature?
+  //
+  // Normal path (Unleash connected): Operation Web writes the Flag to Unleash and also sends a `feature`
+  // event (the "hint") so the screen reacts at once. The hint is trusted for the settle window while the
+  // SDK catches up; after that the SDK value (Unleash) is the source of truth, so a change made directly in
+  // the Unleash console reaches p1 without the web.
+  //
+  // PoC rule (demo stability, NOT the target design): the decision made LATER wins, and a lost Unleash
+  // connection is never a reason to fall back to an old SDK value. If Unleash is unreachable (never
+  // connected, or lost later) p1 follows the web's last command, so the screen always matches what the
+  // operator chose in the web. Only when the web never sent a command (or the SDK value is the newer
+  // decision) does p1 keep the last SDK value, and with neither it stays at the default ON.
+  // A production gateway would keep a signed local policy cache and use it when the connection is lost;
+  // that cache is out of scope for this PoC.
+  // After Unleash comes back with a value that has not changed since the web's command (the web could not
+  // write while Unleash was down), the web's command keeps winning until the SDK value changes again.
   const resolveFeatureState = (state, evaluated) => {
     const now = Date.now();
     if (evaluated.available) {
       state.sdkWasAvailable = true;
+      if (state.lastSdk !== null && state.lastSdk !== evaluated.enabled) state.lastSdkChangedAt = now;
       state.lastSdk = evaluated.enabled;
       if (state.pending) {
         const hintStillSettling = now - state.pending.at < settleWindowMs;
@@ -767,6 +787,9 @@ export function createDispatcher({
         }
         state.pending = null;
       }
+      if (state.hint && state.hint.at > state.lastSdkChangedAt && evaluated.enabled !== state.hint.value) {
+        return { enabled: state.hint.value, source: "push", reason: null };
+      }
       return { enabled: evaluated.enabled, source: "sdk", reason: null };
     }
 
@@ -774,11 +797,11 @@ export function createDispatcher({
       return { enabled: state.pending.value, source: "push", reason: null };
     }
     state.pending = null;
-    if (state.sdkWasAvailable && state.lastSdk !== null) {
-      return { enabled: state.lastSdk, source: "sdk", reason: "sdk-stale" };
-    }
-    if (state.hint) {
+    if (state.hint && (state.lastSdk === null || state.hint.at >= state.lastSdkChangedAt)) {
       return { enabled: state.hint.value, source: "push", reason: null };
+    }
+    if (state.lastSdk !== null) {
+      return { enabled: state.lastSdk, source: "sdk", reason: "sdk-stale" };
     }
     return { enabled: true, source: "default", reason: evaluated.reason ?? null };
   };

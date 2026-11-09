@@ -241,3 +241,75 @@ test("feature validation rejects unknown IDs and fields outside the feature even
   assert.equal(wrongEvent.response.status, 400);
   assert.equal(wrongEvent.payload.error, "INVALID_REQUEST");
 });
+
+// PoC 규칙(시연 안정성): Unleash가 끊겨도 옛 SDK 값으로 되돌아가지 않고 웹이 마지막으로 보낸 값을 따른다.
+// 로컬 정책 캐시는 시연 범위 밖이라 실제 설계와 다르다(server/trigger-dispatcher.mjs의 resolveFeatureState 주석 참고).
+test("Unleash가 끊겨도 웹이 마지막으로 보낸 값을 유지하고 옛 SDK 값으로 되돌아가지 않는다", async (t) => {
+  const evaluator = createFakeEvaluator();
+  const harness = await createHarness(evaluator);
+  t.after(async () => {
+    await harness.close();
+    evaluator.close();
+  });
+
+  await delay(80); // SDK가 한 번은 연결되어 값(ON)을 읽은 상태
+  const { response } = await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: false });
+  assert.equal(response.status, 200);
+  evaluator.setAvailable(false);
+
+  // settle 창(300ms)이 지난 뒤에도 OFF를 유지한다(이전에는 SDK 마지막 값 ON으로 되돌아갔다).
+  await delay(700);
+  assert.equal(harness.features["FEAT-00022"], false);
+  const health = await (await fetch(`${harness.baseUrl}/health`)).json();
+  const feature = health.features.find((entry) => entry.featureId === "FEAT-00022");
+  assert.equal(feature.enabled, false);
+  assert.equal(feature.source, "push");
+  assert.equal(
+    harness.received.filter((body) => body.event === "feature" && body.featureId === "FEAT-00022" && body.enabled === true).length,
+    0,
+  );
+});
+
+test("Unleash가 옛 값으로 다시 연결되어도 웹의 명령이 이기고, SDK 값이 바뀌면 그때부터 SDK를 따른다", async (t) => {
+  const evaluator = createFakeEvaluator();
+  const harness = await createHarness(evaluator);
+  t.after(async () => {
+    await harness.close();
+    evaluator.close();
+  });
+
+  await delay(80);
+  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00024", enabled: false });
+  evaluator.setAvailable(false);
+  await delay(500);
+  assert.equal(harness.features["FEAT-00024"], false);
+
+  // 웹이 Unleash에 쓰지 못한 채 다시 연결: Unleash에는 옛 값(ON)이 남아 있다.
+  evaluator.setAvailable(true);
+  await delay(700);
+  assert.equal(harness.features["FEAT-00024"], false);
+
+  // Unleash에서 직접 값이 바뀌면(OFF → ON) 그 값이 이후 결정이므로 따른다.
+  evaluator.setValue("FEAT-00024", false);
+  await delay(80);
+  evaluator.setValue("FEAT-00024", true);
+  await waitFor(() => harness.features["FEAT-00024"] === true, "SDK change after reconnect");
+});
+
+test("웹이 명령한 적이 없고 Unleash가 끊기면 마지막 SDK 값을 유지하고 처음부터 없으면 기본 ON이다", async (t) => {
+  const evaluator = createFakeEvaluator();
+  const harness = await createHarness(evaluator);
+  t.after(async () => {
+    await harness.close();
+    evaluator.close();
+  });
+
+  evaluator.setValue("FEAT-00023", false);
+  await waitFor(() => harness.features["FEAT-00023"] === false, "SDK OFF delivery");
+  evaluator.setAvailable(false);
+  await delay(500);
+  assert.equal(harness.features["FEAT-00023"], false); // 화면에 보이던 상태를 연결이 끊겼다는 이유로 뒤집지 않는다
+
+  const health = await (await fetch(`${harness.baseUrl}/health`)).json();
+  assert.equal(health.features.find((entry) => entry.featureId === "FEAT-00022").enabled, true); // 값이 없는 Feature는 기본 ON
+});
