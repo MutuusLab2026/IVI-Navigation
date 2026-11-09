@@ -129,6 +129,19 @@ const featureFlags = {
   "FEAT-00024": true,
 };
 const knownFeatureIds = new Set(Object.keys(featureFlags));
+
+// 사용자가 차량 화면(체험권 적용 완료 카드)에서 직접 끈 기능. 운영자 Flag(featureFlags)와 따로 둔다.
+// 우선순위: Kill Switch·Safe Default > 운영자 정책 > 사용자 설정. 그래서
+//  - 운영자가 꺼 둔 기능은 사용자가 켤 수 없고(요청 거절),
+//  - 안전 기능(ASIL 등급이 있는 기능)은 사용자가 끌 수 없다.
+// 실제로 동작하는 기능은 두 값을 합친 effectiveFeatureFlags()다. 새 체험권 제안(offer)이나 reset 때 비운다.
+const SAFETY_FEATURE_IDS = new Set(["FEAT-00022", "FEAT-00023"]);
+const userDisabledFeatures = new Set();
+function effectiveFeatureFlags() {
+  const effective = { ...featureFlags };
+  for (const id of userDisabledFeatures) effective[id] = false;
+  return effective;
+}
 // When the current state was entered (ms since epoch), for /health checks.
 let stateSince = Date.now();
 const transientRules = new Map([
@@ -250,7 +263,7 @@ function scheduleDrivingSequence() {
   drivingSequenceTimers = scheduledStates.map(([delayMs, state]) =>
     setTimeout(() => {
       if (currentState === "driving") {
-        if (state === "following-distance-alert" && !featureFlags["FEAT-00022"]) return;
+        if (state === "following-distance-alert" && !effectiveFeatureFlags()["FEAT-00022"]) return;
         scenarioPhase = state;
         broadcast(state, `driving-sequence-${state}`);
       }
@@ -267,6 +280,16 @@ function broadcastEvent(eventName, state) {
 
 function featureFlagsMessage() {
   return `event: features\ndata: ${JSON.stringify(featureFlags)}\n\n`;
+}
+
+function userFeaturesMessage() {
+  return `event: user-features\ndata: ${JSON.stringify([...userDisabledFeatures])}\n\n`;
+}
+
+function setUserDisabledFeatures(ids) {
+  userDisabledFeatures.clear();
+  for (const id of ids) userDisabledFeatures.add(id);
+  for (const client of clients) client.write(userFeaturesMessage());
 }
 
 function setFeatureFlag(featureId, enabled) {
@@ -431,6 +454,7 @@ const server = createServer(async (request, response) => {
       port,
       acceptedEvent: "start",
       features: { ...featureFlags },
+      userDisabledFeatures: [...userDisabledFeatures],
     });
     return;
   }
@@ -465,6 +489,7 @@ const server = createServer(async (request, response) => {
     response.write(`event: scenario\ndata: ${currentState}\n\n`);
     response.write(`event: view\ndata: ${currentView}\n\n`);
     response.write(featureFlagsMessage());
+    response.write(userFeaturesMessage());
     if (killFeature) response.write(killFeatureMessage());
     request.on("close", () => clients.delete(response));
     return;
@@ -507,11 +532,11 @@ const server = createServer(async (request, response) => {
         sendJson(response, 400, { error: policyName.error, instance: instanceId });
         return;
       }
-      if (eventName === "distance-alert" && !featureFlags["FEAT-00022"]) {
+      if (eventName === "distance-alert" && !effectiveFeatureFlags()["FEAT-00022"]) {
         sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00022", instance: instanceId });
         return;
       }
-      if (eventName === "icjc" && !featureFlags["FEAT-00024"]) {
+      if (eventName === "icjc" && !effectiveFeatureFlags()["FEAT-00024"]) {
         sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00024", instance: instanceId });
         return;
       }
@@ -545,6 +570,7 @@ const server = createServer(async (request, response) => {
         playbackStopHandled = false;
         safeDefaultReceived = false;
       }
+      if (["reset", "offer", "offer-manual"].includes(eventName) && userDisabledFeatures.size) setUserDisabledFeatures([]);
       if (eventName === "reset") {
         clearActivationAppliedTimer();
         clearAutoDrivingTimer();
@@ -575,7 +601,7 @@ const server = createServer(async (request, response) => {
       if (eventName === "reset") setView(initialView);
       if (eventName === "deactivate") {
         deactivatedPolicyName = policyName.name;
-        deactivatedFeatureIds = Object.entries(featureFlags).filter(([, enabled]) => enabled).map(([id]) => id);
+        deactivatedFeatureIds = Object.entries(effectiveFeatureFlags()).filter(([, enabled]) => enabled).map(([id]) => id);
         for (const client of clients) {
           client.write(policyFeaturesMessage());
           client.write(policyNameMessage());
@@ -610,9 +636,33 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  // 체험권 적용 완료 카드에서 사용자가 비안전 기능을 켜고 끈다.
+  if (request.method === "POST" && url.pathname === "/mock/action/user-feature") {
+    try {
+      const payload = await readJson(request);
+      const featureId = typeof payload.featureId === "string" ? payload.featureId.trim().toUpperCase() : "";
+      if (!knownFeatureIds.has(featureId) || typeof payload.enabled !== "boolean") {
+        sendJson(response, 400, { error: "user-feature requires a known featureId and boolean enabled", knownFeatureIds: [...knownFeatureIds] });
+        return;
+      }
+      const reject = (reason) => sendJson(response, 409, { ok: false, error: "USER_FEATURE_NOT_ALLOWED", reason, featureId, state: currentState });
+      if (currentState !== "activation-confirmed") return reject("state");
+      if (SAFETY_FEATURE_IDS.has(featureId)) return reject("safety");
+      if (!featureFlags[featureId]) return reject("operator-off");
+      const next = new Set(userDisabledFeatures);
+      if (payload.enabled) next.delete(featureId);
+      else next.add(featureId);
+      setUserDisabledFeatures(next);
+      sendJson(response, 200, { status: "ok", state: currentState, userDisabledFeatures: [...userDisabledFeatures] });
+    } catch {
+      sendJson(response, 400, { error: "Invalid JSON payload" });
+    }
+    return;
+  }
+
   if (request.method === "POST" && touchActions.has(url.pathname)) {
     const action = touchActions.get(url.pathname);
-    if (url.pathname === "/mock/action/icjc-progress" && !featureFlags["FEAT-00024"]) {
+    if (url.pathname === "/mock/action/icjc-progress" && !effectiveFeatureFlags()["FEAT-00024"]) {
       sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00024", state: currentState });
       return;
     }

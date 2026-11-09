@@ -204,6 +204,12 @@ body,
   font-size: 20px;
 }
 
+.supplied-banner-note {
+  fill: #9aa0a6;
+  font-size: 20px;
+  font-weight: 400;
+}
+
 .supplied-banner-feature-title {
   fill: #f1f0f4;
   font-size: 25px;

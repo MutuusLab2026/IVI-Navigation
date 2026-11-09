@@ -159,3 +159,47 @@ test("알 수 없는 featureId는 400으로 거절", async () => {
   const result = await post("/mock/trigger", { event: "feature", featureId: "FEAT-99999", enabled: false });
   assert.equal(result.status, 400);
 });
+
+// 사용자가 차량 화면(체험권 적용 완료 카드)에서 직접 끄는 기능. 안전 기능은 끌 수 없고, 운영자가 끈 기능은 켤 수 없다.
+async function reachAppliedCard() {
+  assert.equal((await post("/mock/trigger", { event: "offer" })).status, 200);
+  assert.equal((await post("/mock/action/trial-accept")).status, 200);
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if ((await getJson("/health")).body.state === "activation-confirmed") return;
+    await sleep(100);
+  }
+  throw new Error("activation-confirmed에 도달하지 못했다");
+}
+
+test("사용자는 비안전 기능(FEAT-00024)만 끌 수 있고 안전 기능은 거절된다", async () => {
+  await reachAppliedCard();
+  const safety = await post("/mock/action/user-feature", { featureId: "FEAT-00022", enabled: false });
+  assert.equal(safety.status, 409);
+  assert.equal(safety.body.reason, "safety");
+  assert.equal((await post("/mock/action/user-feature", { featureId: "FEAT-00023", enabled: false })).body.reason, "safety");
+
+  const off = await post("/mock/action/user-feature", { featureId: "FEAT-00024", enabled: false });
+  assert.equal(off.status, 200);
+  assert.deepEqual(off.body.userDisabledFeatures, ["FEAT-00024"]);
+  // 운영자 Flag는 그대로이고, 실제 동작만 막힌다.
+  assert.equal((await getJson("/mock/features")).body["FEAT-00024"], true);
+  assert.equal((await post("/mock/trigger", { event: "icjc" })).status, 409);
+
+  const back = await post("/mock/action/user-feature", { featureId: "FEAT-00024", enabled: true });
+  assert.deepEqual(back.body.userDisabledFeatures, []);
+});
+
+test("운영자가 끈 기능은 사용자가 켤 수 없고, 적용 완료 카드가 아닐 때와 새 제안·reset에서는 설정이 비워진다", async () => {
+  // 카드가 아닌 상태에서는 거절
+  assert.equal((await post("/mock/action/user-feature", { featureId: "FEAT-00024", enabled: false })).body.reason, "state");
+
+  await reachAppliedCard();
+  await post("/mock/trigger", { event: "feature", featureId: "FEAT-00024", enabled: false });
+  assert.equal((await post("/mock/action/user-feature", { featureId: "FEAT-00024", enabled: true })).body.reason, "operator-off");
+  await post("/mock/trigger", { event: "feature", featureId: "FEAT-00024", enabled: true });
+
+  await post("/mock/action/user-feature", { featureId: "FEAT-00024", enabled: false });
+  assert.deepEqual((await getJson("/health")).body.userDisabledFeatures, ["FEAT-00024"]);
+  await post("/mock/trigger", { event: "reset" });
+  assert.deepEqual((await getJson("/health")).body.userDisabledFeatures, []);
+});

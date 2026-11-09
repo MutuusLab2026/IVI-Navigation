@@ -40,6 +40,9 @@ import {
   TrialAppliedArtwork,
   TrialApplyingArtwork,
   TrialOfferArtwork,
+  APPLIED_ROW,
+  APPLIED_SWITCH,
+  appliedRowTop,
 } from "./SuppliedScenarioArtwork";
 import TouchTarget from "./TouchTarget";
 
@@ -160,13 +163,16 @@ type AppProps = {
 };
 
 export default function App({ view = "3d", instance = "" }: AppProps) {
-  const { features, applyFeatures, deactivatedFeatures, applyDeactivatedFeatures } = useFeatureFlags();
+  const { features, operatorFeatures, userDisabled, applyUserDisabled, applyFeatures, deactivatedFeatures, applyDeactivatedFeatures } = useFeatureFlags();
   // Cards list only the Beginner Care features that are ON (offer, applied,
   // active); the deactivation notice lists the ones that were ON when the
   // policy was turned off.
   // Feature the Kill Switch cards name (server `kill-feature` event).
   const [killFeatureName, setKillFeatureName] = useState<string | null>(null);
   const careFeatures = careFeaturesOn(features);
+  // The applied card lists everything the operator turned ON (also what the user switched off,
+  // so it can be switched back on).
+  const operatorCareFeatures = careFeaturesOn(operatorFeatures);
   const deactivatedCareFeatures = careFeaturesOf(deactivatedFeatures);
   const deactivatedActionRect = policyDeactivatedActionRect(deactivatedCareFeatures.length);
   const followingDistanceEnabled = features["FEAT-00022"];
@@ -279,6 +285,21 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
     });
   }, []);
 
+  // User turns a non-safety feature on/off on the applied card. The server answers with the new
+  // list through the `user-features` event; a rejected request (409) changes nothing.
+  const postUserFeature = useCallback(async (featureId: string, enabled: boolean) => {
+    try {
+      const response = await fetch("/mock/action/user-feature", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ featureId, enabled }),
+      });
+      if (!response.ok && response.status !== 409) throw new Error(`HTTP ${response.status}`);
+    } catch (error: unknown) {
+      console.error("[IVI MOCK] User feature action failed.", error);
+    }
+  }, []);
+
   const handleIcjcApproach = useCallback(() => {
     void fetch("/mock/action/icjc-progress", { method: "POST" }).then(
       (response) => {
@@ -338,6 +359,14 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       }
     };
     events.addEventListener("kill-feature", updateKillFeature as EventListener);
+    const updateUserFeatures = (event: MessageEvent<string>) => {
+      try {
+        applyUserDisabled(JSON.parse(event.data) as unknown);
+      } catch {
+        // Keep the last known list when the payload is not JSON.
+      }
+    };
+    events.addEventListener("user-features", updateUserFeatures as EventListener);
     return () => {
       // The server's `policy-name` event (policy Operation Web turned off) is
       // not shown: the notice title always names Beginner Care Pass.
@@ -347,9 +376,10 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       events.removeEventListener("features", updateFeatures as EventListener);
       events.removeEventListener("policy-features", updatePolicyFeatures as EventListener);
       events.removeEventListener("kill-feature", updateKillFeature as EventListener);
+      events.removeEventListener("user-features", updateUserFeatures as EventListener);
       events.close();
     };
-  }, [applyFeatures, applyDeactivatedFeatures]);
+  }, [applyFeatures, applyDeactivatedFeatures, applyUserDisabled]);
 
   const postTouchAction = async (
     path: string,
@@ -787,8 +817,28 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             />
             <TrialAppliedArtwork
               exiting={interactionExitScenario === "activation-confirmed"}
-              features={careFeatures}
+              features={operatorCareFeatures}
+              userDisabled={userDisabled}
             />
+            {operatorCareFeatures.map((feature, index) => {
+              if (feature.safety) return null;
+              const top = appliedRowTop(operatorCareFeatures.length, index);
+              return (
+                <TouchTarget
+                  key={feature.id}
+                  className="user-feature-toggle"
+                  label={`${feature.title} ${userDisabled.includes(feature.id) ? "켜기" : "끄기"}`}
+                  disabled={touchPending}
+                  style={{
+                    left: `${((APPLIED_SWITCH.x - 60) / 1920) * 100}%`,
+                    top: `${(top / 1080) * 100}%`,
+                    width: `${((APPLIED_SWITCH.width + 80) / 1920) * 100}%`,
+                    height: `${(APPLIED_ROW.height / 1080) * 100}%`,
+                  }}
+                  onActivate={() => void postUserFeature(feature.id, userDisabled.includes(feature.id))}
+                />
+              );
+            })}
             <TouchTarget
               className="activation-confirm"
               label="Beginner Care Pass 체험 시작 확인"
