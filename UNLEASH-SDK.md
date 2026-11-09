@@ -54,7 +54,7 @@ IVI_UNLEASH_CONTEXT_FILE=config/unleash-context.json
 ```powershell
 cd "C:\Users\USER\Desktop\100_Ongoing_Projects\101_Feature_Flag\001_IVI\IVI-Navigation"
 npm.cmd run build
-.\RUN-AB.cmd
+.\RUN.cmd
 Invoke-RestMethod http://127.0.0.1:4176/health | ConvertTo-Json -Depth 6
 ```
 
@@ -71,7 +71,7 @@ Unleash 서버 없이 같은 평가기를 시험할 때 쓴다. `config/unleash-
 
 ```powershell
 $env:IVI_UNLEASH_MODE = "bootstrap"
-.\RUN-AB.cmd
+.\RUN.cmd
 Remove-Item Env:IVI_UNLEASH_MODE
 ```
 
@@ -172,10 +172,21 @@ Content-Type: application/json
 - 시드 탐색은 시연 결정화 장치다. 실제 운영의 사용자 분포와 다를 수 있다.
 - 기본 Context는 `20대`, `drivingYears=0`, `customerGroup=""`이다. Segment 조건이 바뀌면 `config/unleash-context.json`을 갱신해야 한다.
 - dispatcher가 꺼져 있으면 웹은 기존과 같이 IVI 연결 실패로 처리한다. SDK만 따로 켜지는 구조가 아니다.
-- 시나리오 1(기능제어·Kill Switch)과 `offer`/`notification`/`deactivate` 경로는 바꾸지 않았다. `feature` 이벤트와 Feature별 Flag 확장도 범위 밖이다.
+- 시나리오 1(기능제어·Kill Switch)과 `offer`/`kill`/`deactivate` 경로는 바꾸지 않았다(1차 보고 시점의 기록이며 이후 `feature` 확장은 아래 2차 절). `feature` 이벤트와 Feature별 Flag 확장도 범위 밖이다.
 - Unleash 테스트 Flag·Segment·토큰은 삭제하지 않았다. `.env.local`은 Git에 포함되지 않는다.
 - 메트릭 노출 수와 웹 화면 육안 확인은 이번 검증에서 빠졌다.
 - 로컬 PoC의 관리자 토큰은 `.env`에만 있다. 저장소를 공유하거나 운영으로 옮길 때는 새 토큰으로 교체하고 기존 토큰을 폐기해야 한다.
+
+### 알려진 문제: 정책을 켠 직후 A/B가 폴백으로 나뉨 (2026-11-09, 나중에 고치기로 함)
+
+- **현상**: 웹이 A/B 정책 Flag를 Unleash에서 켜거나 다시 켠 뒤 약 2초 안에 `ab`(`flag` 포함)가 오면, SDK가 아직 바뀐 값을 읽지 못해
+  `assignment.source=ratio`, `reason=flag-missing`으로 나뉜다. 웹 안내 문구에도 "(비율 배정)"이 보인다.
+- **원인**: 웹이 Unleash를 바꾼 직후 IVI의 SDK는 최대 `IVI_UNLEASH_REFRESH_MS`(기본 2초) 늦게 따라온다. 웹의 Unleash 기록과 IVI로 가는 `ab` 명령이 거의 동시에 나간다.
+- **영향**: A/B 대수는 폴백도 같다(50/50 → A 5, B 4). 몇 초 뒤 같은 요청을 다시 보내면 `source=sdk`로 나온다. 실제 Unleash와 웹 화면을 직접 눌러 확인했고(합친 뒤), 폴백이라 화면이 깨지지는 않는다.
+- **임시 대응(시연)**: 정책을 미리 켜 두거나, 활성화한 뒤 몇 초 뒤에 배정 결과를 보여준다.
+- **고치는 방법(후보)**: `flag-missing`이면 바로 폴백하지 말고 SDK를 한 번 더 확인하거나 `IVI_UNLEASH_REFRESH_MS`만큼 잠시 기다렸다가 다시 평가한다.
+  `server/unleash-evaluator.mjs`의 `assignAb`(폴백 사유 `flag-missing`)와 `server/trigger-dispatcher.mjs`의 `ab` 계획 쪽이 대상이다.
+- **머지와의 관계**: 구조상 머지 전부터 있던 문제로 보이나, 머지 전 코드로는 확인하지 않았다.
 
 ## 8. 제안 (범위 밖)
 
@@ -210,9 +221,9 @@ git switch main
 - 요청: `{"event":"feature","featureId":"FEAT-00022","enabled":false}`.
 - `featureId`와 `enabled`는 `feature` 이벤트에서만 허용한다.
 - p1 `/health`의 `features`, `GET /mock/features`, SSE `features`가 같은 상태를 준다.
-- 기본값은 모두 `ON`이다. SDK를 쓸 수 없으면 마지막 웹 힌트, 힌트도 없으면 `ON`을 쓴다.
-- SDK가 준비됐다가 끊기면 마지막 SDK 값을 유지한다. 웹 힌트 뒤 3초 대기 구간에서는
-  SDK의 늦은 반대값을 무시해 화면 깜빡임을 막는다.
+- 기본값은 모두 `ON`이다. SDK를 쓸 수 없으면(없거나 끊김) 웹이 마지막으로 보낸 값을 쓰고, 웹 명령이 없으면
+  마지막 SDK 값, 그것도 없으면 `ON`을 쓴다. 웹 힌트 뒤 3초 대기 구간에서는
+  SDK의 늦은 반대값을 무시해 화면 깜빡임을 막는다. 자세한 규칙은 아래 "값 결정 규칙과 PoC 범위"를 따른다.
 - 정책 전체 해제는 기존 `deactivate`만 사용한다.
 
 ### 동작 경계
@@ -229,8 +240,41 @@ git switch main
 
 ### Kill Switch를 한 번 더 (2026-11-09)
 
-- `notification`(Kill Switch 요청)은 주행 중뿐 아니라 Kill Switch 적용 뒤 정상 주행 중(`safe-default-driving`)에도 받는다. 다른 Feature로 한 번 더 Kill Switch를 진행할 수 있다. 정차 안내부터 전환 완료까지 처리 중(`feature-problem-notification` 이후 `kill-applying`, `kill-applied`)에는 새 `notification`을 받지 않는다.
-- `notification`에 `featureId`(`FEAT-NNNNN`)와 `featureName`(최대 60자)을 선택으로 실을 수 있다. 서버가 SSE `kill-feature`로 알려 정차 안내·적용 중·전환 완료 카드가 그 기능 이름을 넣어 안내한다. 이름이 없으면 기존 문구를 쓴다. dispatcher `/health`의 `capabilities`에 `kill-feature`가 추가됐다.
+- `kill`(Kill Switch 요청, 화면 서버에는 내부 이벤트 `notification`으로 전달된다)은 주행 중뿐 아니라 Kill Switch 적용 뒤 정상 주행 중(`safe-default-driving`)에도 받는다. 다른 Feature로 한 번 더 Kill Switch를 진행할 수 있다. 정차 안내부터 전환 완료까지 처리 중(`feature-problem-notification` 이후 `kill-applying`, `kill-applied`)에는 새 `kill`을 받지 않는다.
+- `kill`에 `featureId`(`FEAT-NNNNN`)와 `featureName`(최대 60자)을 선택으로 실을 수 있다. 서버가 SSE `kill-feature`로 알려 정차 안내·적용 중·전환 완료 카드가 그 기능 이름을 넣어 안내한다. 이름이 없으면 기존 문구를 쓴다. dispatcher `/health`의 `capabilities`에 `kill-feature`가 추가됐다.
+
+### 사용자가 직접 끄는 기능 (2026-11-09)
+
+- 체험권 **적용 완료 카드**(`activation-confirmed`)에서 사용자가 기능별 스위치로 기능을 켜고 끌 수 있다. 이 카드가 `확인`을 누를 때까지 머무는 유일한 주행 전 화면이라 시간 제한이 없다.
+- 안전 기능(`FEAT-00022` 전방 안전거리, `FEAT-00023` 급가속 억제, ASIL 등급이 있는 기능)은 스위치 대신 자물쇠로 보이고 끌 수 없다. 끌 수 있는 것은 비안전 기능(`FEAT-00024` IC·JC 경로 사전안내, QM)뿐이다. 카드 아래에 "스위치로 기능을 켜고 끌 수 있습니다. 안전 기능은 끌 수 없습니다."를 짧게 적는다.
+- 우선순위는 **Kill Switch·Safe Default > 운영자 정책 > 사용자 설정**이다. 운영자가 꺼 둔 기능은 사용자가 켤 수 없고(409 `operator-off`), 안전 기능은 끌 수 없으며(409 `safety`), 적용 완료 카드가 아닌 화면에서는 바꿀 수 없다(409 `state`).
+- 서버: `POST /mock/action/user-feature {featureId, enabled}`, SSE `user-features`(사용자가 끈 기능 목록), `/health`의 `userDisabledFeatures`. 운영자 Flag(`/mock/features`)는 그대로이고, 실제 동작은 둘을 합친 값이다(`distance-alert`·`icjc`·`icjc-progress` 거절 판단, 사용 중 카드의 기능 수, 정책 해제 안내 목록). 새 체험권 제안(`offer`)과 `reset`에서 사용자 설정은 비워진다.
+- 웹(Operation Web)과는 연동하지 않는다. 사용자가 차량에서 끈 기능이 웹 정책 상세에는 그대로 켜짐으로 보인다.
+
+### 값 결정 규칙과 PoC 범위 (2026-11-09)
+
+**기본 기조**: Unleash SDK를 기반으로 웹을 통해 IVI를 제어한다. 다만 Unleash가 연동되지 않은 상황에서도 시연이 끊기지 않도록 **같은 결과**가 나와야 한다(기능별 Flag 제어, 사용자 직접 끄기 등).
+
+p1이 Feature 하나의 값을 정하는 순서(`server/trigger-dispatcher.mjs`의 `resolveFeatureState`):
+
+| 상황 | p1이 따르는 값 |
+|---|---|
+| Unleash 연결됨, 웹 명령 직후 3초(`IVI_FEATURE_SETTLE_MS`) | 웹이 보낸 값(SDK가 따라올 때까지의 깜빡임 방지) |
+| Unleash 연결됨 | **SDK 값(Unleash)**. 웹 없이 Unleash 관리 화면에서 바꿔도 반영된다 |
+| Unleash 연결됨, 웹이 Unleash에 쓰지 못한 채 값이 어긋남 | SDK 값이 웹 명령 이후 바뀌기 전까지는 웹의 마지막 명령 |
+| Unleash가 없거나 끊김 | **웹이 마지막으로 보낸 값** |
+| Unleash가 끊겼고 웹 명령이 없음 | 마지막 SDK 값 유지(화면에 보이던 상태를 연결이 끊겼다는 이유로 뒤집지 않는다), SDK를 한 번도 못 읽었으면 기본 `ON` |
+
+- **원칙**: 나중에 정해진 값이 이긴다. 연결이 끊긴 것을 이유로 웹에서 정한 값과 다른 기능이 켜지지 않게 한다(웹에서 두 기능만 선택해 켰는데 옛 SDK 값 때문에 세 기능이 켜지던 문제).
+- 연결 미흡을 알리는 안내는 화면에 띄우지 않는다. 상태는 `/health`의 `unleash`와 `features[].source`(`sdk`/`push`/`default`), `reason`(`sdk-stale` 등)으로 개발자가 확인한다.
+- 웹(Operation Web)은 Unleash에 쓰지 못한 동안 정한 Flag 값을 기억했다가, Unleash가 다시 응답하면 다음 Flag 조작 때 함께 다시 기록한다.
+- 사용자 직접 끄기(적용 완료 카드)는 IVI 안에서만 동작하므로 Unleash 유무와 상관없이 같다.
+
+**PoC 범위(소스 전달 시 알아둘 것)**: 이 규칙은 시연 안정성을 위한 것이다. 실제 설계에서는 차량이 서명된 로컬 정책 캐시를 두고 연결이 끊기면 그 캐시를 사용하는 것이 맞다. 로컬 정책 캐시는 이번 PoC 범위 밖이라 반영하지 않았다. 그래서 "연결이 끊겼을 때 옛 값을 쓰지 않는" 이 동작을 목표 설계로 오해하지 않아야 한다.
+
+**질문 대비 문구**: "SDK 모드에서는 실제로 Unleash 값을 평가합니다. Unleash가 연동되지 않아도 시연이 끊기지 않도록, 웹에서 정한 값을 따르는 대체 동작을 시연용으로 둔 것입니다."
+
+검증: `test/unleash-feature-reconcile.test.mjs`의 `Unleash가 끊겨도 …`, `Unleash가 옛 값으로 다시 연결되어도 …`, `웹이 명령한 적이 없고 …` 세 테스트.
 
 ### 검증 결과
 
@@ -260,7 +304,7 @@ git switch main
 
 - p1은 기능 상태를 별도 메모리로 두고, dispatcher가 SDK/힌트/기본값으로 조정한다. 상태 머신과 기능 상태를 섞지 않는다.
 - `reset`은 기능 상태를 바꾸지 않는다. SDK `off`에서도 기본값으로 되돌리지 않아 동작이 단순하다.
-- SDK를 쓸 수 없으면 마지막 웹 힌트, 힌트도 없으면 ON을 쓴다. SDK가 준비됐다가 끊기면 마지막 SDK 값을 유지한다(`sdk-stale`).
+- SDK를 쓸 수 없으면 웹이 마지막으로 보낸 값을 쓴다. SDK가 준비됐다가 끊겨도 옛 SDK 값으로 되돌리지 않는다(웹 명령이 SDK 변경보다 나중이면 웹 값). 웹 명령이 없을 때만 마지막 SDK 값을 유지한다(`sdk-stale`).
 - 웹 힌트 뒤 `IVI_FEATURE_SETTLE_MS`(기본 3000ms) 동안은 SDK의 늦은 반대값을 무시한다.
 - `FEAT-00023`은 IVI에 시각 요소가 없어 상태만 기록한다.
 - `care_00023_flag`는 플랫폼 시드에 없는 제안 이름이다.
@@ -285,3 +329,11 @@ git revert <보고서 커밋>
 - SDK만 끄려면 `.env.local`의 `IVI_UNLEASH_MODE=off`로 바꾸거나 변수를 지운다.
 - 만든 Flag를 지우려면 Unleash에서 `care_00022_signal`, `care_00023_flag`, `ivi_00024_guide`를 삭제한다.
 - `DISPATCH` 로그에서 `source=sdk|push|default`, `reason=sdk-off|sdk-stale|flag-missing`을 확인할 수 있다.
+
+### main 병합 후 달라진 점 (2026-11-09)
+
+- main의 dispatcher는 공개 명령 `offer`·`kill`·`deactivate`·`reset`·`ab-prepare`·`ab`만 받는다. 이 브랜치는 거기에 `feature`를 더하고,
+  `ab`에 `flag`, `kill`에 `featureId`·`featureName`을 더 받는다. 화면 서버에는 `kill`이 내부 이벤트 `notification`으로 전달된다.
+- 적용 완료 카드의 자동 주행은 main 구현(`config/scenario-timing.json`의 `activationAutoDriveMs`, 기본 5초)을 쓴다.
+- `TRIGGER.cmd`는 main처럼 `offer`·`kill`·`ab`·`reset`만 받는다. Feature Flag는 `POST /mock/trigger {"event":"feature",…}`로 보낸다.
+- 정상 주행(`safe-default-driving`)에서 두 번째 `kill`을 받는 동작은 이 브랜치에서 유지한다(main의 `run-modes` 테스트는 이에 맞게 기대값을 바꿨다).
