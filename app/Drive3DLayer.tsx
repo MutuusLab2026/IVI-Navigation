@@ -1538,7 +1538,8 @@ export default function Drive3DLayer({
             cameraHeight - Math.sin(pitch),
           );
           viewCamera.updateMatrixWorld();
-          mapScene?.update(egoDistance, egoLateral, viewCamera);
+          mapScene?.update(egoDistance, egoLateral, viewCamera,
+            icjcShownAt !== null || scenarioSeconds >= drive3d.guidance.icjcApproachSeconds);
           viewMatrix.multiplyMatrices(viewCamera.projectionMatrix, viewCamera.matrixWorldInverse);
           drawFrame(viewMatrix, origin, viewCamera);
           if (firstVirtualFrame) {

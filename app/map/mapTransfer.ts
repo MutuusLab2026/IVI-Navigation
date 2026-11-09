@@ -49,6 +49,7 @@ type ObjSpec = {
   geo: number;
   mat: number;
   order: number;
+  hideAfterIcjc?: boolean;
   chunk: [number, number] | null;
   count?: number;
   matrices?: Float32Array;
@@ -146,6 +147,7 @@ export function serializeBuild(build: { root: Group; chunks: Chunk[]; stats: Rec
   };
   for (const o of build.root.children) {
     const chunk = chunkOf.get(o) ?? null;
+    const hideAfterIcjc = o.userData.hideAfterIcjc === true;
     if ((o as InstancedMesh).isInstancedMesh) {
       const im = o as InstancedMesh;
       if (!im.boundingSphere) im.computeBoundingSphere();
@@ -155,14 +157,14 @@ export function serializeBuild(build: { root: Group; chunks: Chunk[]; stats: Rec
       if (colors) own(colors);
       objects.push({
         type: "instanced", geo: geoId(im.geometry), mat: matId(im.material as Material), order: im.renderOrder,
-        chunk, count: im.count, matrices, colors, sphere: sphereOf(im.boundingSphere),
+        chunk, hideAfterIcjc, count: im.count, matrices, colors, sphere: sphereOf(im.boundingSphere),
       });
     } else if ((o as LineSegments).isLineSegments) {
       const l = o as LineSegments;
-      objects.push({ type: "lines", geo: geoId(l.geometry), mat: matId(l.material as Material), order: l.renderOrder, chunk });
+      objects.push({ type: "lines", geo: geoId(l.geometry), mat: matId(l.material as Material), order: l.renderOrder, chunk, hideAfterIcjc });
     } else if ((o as Mesh).isMesh) {
       const m = o as Mesh;
-      objects.push({ type: "mesh", geo: geoId(m.geometry), mat: matId(m.material as Material), order: m.renderOrder, chunk });
+      objects.push({ type: "mesh", geo: geoId(m.geometry), mat: matId(m.material as Material), order: m.renderOrder, chunk, hideAfterIcjc });
     }
   }
   const payload: BuildPayload = { materials, geometries, objects, stats: build.stats };
@@ -213,6 +215,7 @@ export function deserializeBuild(p: BuildPayload) {
       o = new Mesh(geometries[s.geo], materials[s.mat]);
     }
     o.renderOrder = s.order;
+    o.userData.hideAfterIcjc = s.hideAfterIcjc === true;
     o.matrixAutoUpdate = false;
     root.add(o);
     if (s.chunk) chunks.push({ object: o, x: s.chunk[0], y: s.chunk[1] });
