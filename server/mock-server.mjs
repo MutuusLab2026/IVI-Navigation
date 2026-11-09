@@ -307,6 +307,14 @@ function policyNameMessage() {
   return `event: policy-name\ndata: ${JSON.stringify(deactivatedPolicyName ?? "")}\n\n`;
 }
 
+// Features that were ON when the policy was turned off. The deactivation
+// notice lists only these (a Feature switched off earlier is not promised or
+// taken away again). Sent with the policy name, before the `deactivated` event.
+let deactivatedFeatureIds = Object.keys(featureFlags);
+function policyFeaturesMessage() {
+  return `event: policy-features\ndata: ${JSON.stringify(deactivatedFeatureIds)}\n\n`;
+}
+
 function broadcast(state, cause = "scenario") {
   clearTransientTimers();
   if (currentState !== state) stateSince = Date.now();
@@ -410,7 +418,10 @@ const server = createServer(async (request, response) => {
       Connection: "keep-alive",
     });
     clients.add(response);
-    if (currentState === "deactivated") response.write(policyNameMessage());
+    if (currentState === "deactivated") {
+      response.write(policyFeaturesMessage());
+      response.write(policyNameMessage());
+    }
     response.write(`event: scenario\ndata: ${currentState}\n\n`);
     response.write(`event: view\ndata: ${currentView}\n\n`);
     response.write(featureFlagsMessage());
@@ -493,7 +504,9 @@ const server = createServer(async (request, response) => {
         playbackStopHandled = false;
         safeDefaultReceived = false;
       }
-      if (eventName === "reset") clearActivationAppliedTimer();
+      if (eventName === "reset") {
+        clearActivationAppliedTimer();
+      }
       if (eventName === "kill") safeDefaultReceived = true;
       if (eventName === "destination") playbackStopHandled = true;
       if (["reset", "destination", "kill", "report"].includes(eventName)) {
@@ -515,7 +528,11 @@ const server = createServer(async (request, response) => {
       if (eventName === "reset") setView(initialView);
       if (eventName === "deactivate") {
         deactivatedPolicyName = policyName.name;
-        for (const client of clients) client.write(policyNameMessage());
+        deactivatedFeatureIds = Object.entries(featureFlags).filter(([, enabled]) => enabled).map(([id]) => id);
+        for (const client of clients) {
+          client.write(policyFeaturesMessage());
+          client.write(policyNameMessage());
+        }
       }
       broadcast(rule.to, `operator-${eventName}`);
       if (eventName === "driving" || eventName === "start") {

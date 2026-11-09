@@ -13,7 +13,7 @@ import icjcPreview from "../config/icjc-preview.json";
 import scenarioTiming from "../config/scenario-timing.json";
 import drive3dConfig from "../config/drive-3d.json";
 import Drive3DLayer, { type BeginnerCareRefs, type Drive3DStatus } from "./Drive3DLayer";
-import { useFeatureFlags } from "./featureFlags";
+import { careFeaturesOf, careFeaturesOn, useFeatureFlags } from "./featureFlags";
 import DrivingReport, { type DrivingReportData } from "./DrivingReport";
 import DecorativeTouchLayer, {
   type DecorativeTouchVariant,
@@ -21,7 +21,7 @@ import DecorativeTouchLayer, {
 import FollowingDistanceDanger, { type Stage as FollowingStage } from "./FollowingDistanceDanger";
 import GoogleMapLayer from "./GoogleMapLayer";
 import KillFlowCard, { type KillFlowStage } from "./KillFlowCard";
-import PolicyDeactivatedBanner, { POLICY_DEACTIVATED_ACTION_RECT } from "./PolicyDeactivatedBanner";
+import PolicyDeactivatedBanner, { policyDeactivatedActionRect } from "./PolicyDeactivatedBanner";
 import {
   ICJC_DONE_HOLD_MS,
   IcJcDoneCardA,
@@ -160,7 +160,13 @@ type AppProps = {
 };
 
 export default function App({ view = "3d", instance = "" }: AppProps) {
-  const { features, applyFeatures } = useFeatureFlags();
+  const { features, applyFeatures, deactivatedFeatures, applyDeactivatedFeatures } = useFeatureFlags();
+  // Cards list only the Beginner Care features that are ON (offer, applied,
+  // active); the deactivation notice lists the ones that were ON when the
+  // policy was turned off.
+  const careFeatures = careFeaturesOn(features);
+  const deactivatedCareFeatures = careFeaturesOf(deactivatedFeatures);
+  const deactivatedActionRect = policyDeactivatedActionRect(deactivatedCareFeatures.length);
   const followingDistanceEnabled = features["FEAT-00022"];
   const icjcEnabled = features["FEAT-00024"];
   const [scenario, setScenario] = useState<ScenarioState>("default");
@@ -313,6 +319,14 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
     events.addEventListener("transient-exit", startTransientExit as EventListener);
     events.addEventListener("view", updateView as EventListener);
     events.addEventListener("features", updateFeatures as EventListener);
+    const updatePolicyFeatures = (event: MessageEvent<string>) => {
+      try {
+        applyDeactivatedFeatures(JSON.parse(event.data) as unknown);
+      } catch {
+        // Keep the last known list when the payload is not JSON.
+      }
+    };
+    events.addEventListener("policy-features", updatePolicyFeatures as EventListener);
     return () => {
       // The server's `policy-name` event (policy Operation Web turned off) is
       // not shown: the notice title always names Beginner Care Pass.
@@ -320,9 +334,10 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       events.removeEventListener("transient-exit", startTransientExit as EventListener);
       events.removeEventListener("view", updateView as EventListener);
       events.removeEventListener("features", updateFeatures as EventListener);
+      events.removeEventListener("policy-features", updatePolicyFeatures as EventListener);
       events.close();
     };
-  }, [applyFeatures]);
+  }, [applyFeatures, applyDeactivatedFeatures]);
 
   const postTouchAction = async (
     path: string,
@@ -672,6 +687,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             />
             <TrialOfferArtwork
               exiting={interactionExitScenario === "offer"}
+              features={careFeatures}
             />
             <TouchTarget
               className="trial-accept"
@@ -759,6 +775,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             />
             <TrialAppliedArtwork
               exiting={interactionExitScenario === "activation-confirmed"}
+              features={careFeatures}
             />
             <TouchTarget
               className="activation-confirm"
@@ -782,6 +799,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
         {(scenario === "active" || scenario === "deactivated") && (
           <TrialActiveArtwork
             exiting={interactionExitScenario === "active" || scenario === "deactivated"}
+            featureCount={scenario === "deactivated" ? deactivatedCareFeatures.length : careFeatures.length}
           />
         )}
 
@@ -807,16 +825,19 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             closes it with the Kill card exit and goes back to default. */}
         {scenario === "deactivated" && (
           <>
-            <PolicyDeactivatedBanner exiting={interactionExitScenario === "deactivated"} />
+            <PolicyDeactivatedBanner
+              features={deactivatedCareFeatures.map((feature) => feature.title)}
+              exiting={interactionExitScenario === "deactivated"}
+            />
             <TouchTarget
               className="policy-off-confirm"
               label="정책 비활성화 안내 확인"
               disabled={touchPending}
               style={{
-                left: `${(POLICY_DEACTIVATED_ACTION_RECT.x / 1920) * 100}%`,
-                top: `${(POLICY_DEACTIVATED_ACTION_RECT.y / 1080) * 100}%`,
-                width: `${(POLICY_DEACTIVATED_ACTION_RECT.width / 1920) * 100}%`,
-                height: `${(POLICY_DEACTIVATED_ACTION_RECT.height / 1080) * 100}%`,
+                left: `${(deactivatedActionRect.x / 1920) * 100}%`,
+                top: `${(deactivatedActionRect.y / 1080) * 100}%`,
+                width: `${(deactivatedActionRect.width / 1920) * 100}%`,
+                height: `${(deactivatedActionRect.height / 1080) * 100}%`,
               }}
               onActivate={() =>
                 void postTouchAction("/mock/action/deactivated-confirm", "deactivated")
