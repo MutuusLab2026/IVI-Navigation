@@ -108,6 +108,7 @@ let currentState = "default";
 let transientExitTimer;
 let transientDismissTimer;
 let activationAppliedTimer;
+let autoDriveTimer;
 let drivingSequenceTimers = [];
 let playbackStopHandled = false;
 let scenarioPhase = "idle";
@@ -210,6 +211,31 @@ function scheduleActivationApplied() {
       broadcast("activation-confirmed", "activation-apply-complete");
     }
   }, 2000);
+}
+
+// Scenario 1: after "확인" on the Beginner Care Pass applied card the screen
+// shows the activated home for a moment and then starts driving by itself, so
+// the presenter does not have to send `TRIGGER start`. Anything that leaves the
+// `active` screen meanwhile (policy deactivation, reset) cancels it.
+const AUTO_DRIVE_DELAY_MS = 3000;
+
+function clearAutoDriveTimer() {
+  clearTimeout(autoDriveTimer);
+  autoDriveTimer = undefined;
+}
+
+function scheduleAutoDrive() {
+  clearAutoDriveTimer();
+  autoDriveTimer = setTimeout(() => {
+    autoDriveTimer = undefined;
+    if (currentState !== "active") return;
+    playbackStopHandled = false;
+    safeDefaultReceived = false;
+    scenarioPhase = "driving";
+    setView(activatedView);
+    broadcast("driving", "auto-drive-after-activation");
+    scheduleDrivingSequence();
+  }, AUTO_DRIVE_DELAY_MS);
 }
 
 function clearDrivingSequenceTimers() {
@@ -506,6 +532,7 @@ const server = createServer(async (request, response) => {
       }
       if (eventName === "reset") {
         clearActivationAppliedTimer();
+        clearAutoDriveTimer();
       }
       if (eventName === "kill") safeDefaultReceived = true;
       if (eventName === "destination") playbackStopHandled = true;
@@ -585,6 +612,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname === "/mock/action/notice-stopped") clearDrivingSequenceTimers();
     broadcast(action.to, `touch-${url.pathname.split("/").at(-1)}`);
     if (url.pathname === "/mock/action/trial-accept") scheduleActivationApplied();
+    if (url.pathname === "/mock/action/activation-confirm") scheduleAutoDrive();
     sendJson(response, 200, { status: "ok", state: currentState });
     return;
   }
@@ -619,6 +647,7 @@ async function shutdown(signal) {
   console.log(`\n[IVI MOCK] stopping (${signal})`);
   clearTransientTimers();
   clearActivationAppliedTimer();
+  clearAutoDriveTimer();
   clearDrivingSequenceTimers();
 
   for (const client of clients) client.end();

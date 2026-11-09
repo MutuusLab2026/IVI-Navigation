@@ -32,6 +32,7 @@ VITE_GOOGLE_MAP_ID_3D=
 - **기능제어·Kill Switch(시나리오 1)**: `RUN.cmd`를 실행한다. dispatcher와
   기능제어 화면(`p1`, 3D, `http://127.0.0.1:4200`)만 뜬다. 브라우저에서
   `http://127.0.0.1:4176`을 열면 `p1` 1대가 전체 화면으로 보인다.
+- **체험권 적용 후 자동 주행**: 체험권 적용 완료 카드에서 `확인`을 누르면 3초 뒤 `p1`이 스스로 주행을 시작한다(`TRIGGER.cmd start`가 필요 없다). 3초 안에 정책 해제나 `reset`이 오면 주행을 시작하지 않는다.
 - **시나리오 1 종료 후**: `.\TRIGGER.cmd reset`으로 초기화한다. `p1`이 `report`·
   `driving`·알림 상태이면 다음 `start`/`b`가 `409`로 거부된다.
 - **A/B Test**: `RUN.cmd`를 종료하고 `RUN-AB.cmd`를 실행한다. dispatcher와
