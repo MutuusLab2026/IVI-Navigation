@@ -158,31 +158,31 @@ test("flag is rejected outside ab and accepts only the AB namespace", async (t) 
   assert.equal(wrongFlag.payload.error, "INVALID_REQUEST");
 });
 
-test("notification may name the Kill Switch Feature and rejects other extras", async (t) => {
+test("kill may name the Kill Switch Feature and rejects other extras", async (t) => {
   const unleasher = createUnleashEvaluator({ mode: "off" });
   const harness = await createHarness(unleasher);
   t.after(() => harness.close());
 
   const named = await postTrigger(harness.baseUrl, {
-    event: "notification",
+    event: "kill",
     featureId: "FEAT-00026",
     featureName: "  차선 중앙 \n유지  ",
   });
   assert.equal(named.response.status, 200);
   const forwarded = harness.received.at(-1);
-  assert.equal(forwarded.event, "notification");
+  assert.equal(forwarded.event, "notification"); // 공개 명령 kill은 화면 서버에 notification으로 전달된다
   assert.equal(forwarded.featureId, "FEAT-00026");
   assert.equal(forwarded.featureName, "차선 중앙 유지");
 
-  const plain = await postTrigger(harness.baseUrl, { event: "notification" });
+  const plain = await postTrigger(harness.baseUrl, { event: "kill" });
   assert.equal(plain.response.status, 200);
   assert.deepEqual(harness.received.at(-1), { event: "notification" });
 
-  const badId = await postTrigger(harness.baseUrl, { event: "notification", featureId: "nope" });
+  const badId = await postTrigger(harness.baseUrl, { event: "kill", featureId: "nope" });
   assert.equal(badId.response.status, 400);
-  const withEnabled = await postTrigger(harness.baseUrl, { event: "notification", featureId: "FEAT-00026", enabled: true });
+  const withEnabled = await postTrigger(harness.baseUrl, { event: "kill", featureId: "FEAT-00026", enabled: true });
   assert.equal(withEnabled.response.status, 400);
-  const tooLong = await postTrigger(harness.baseUrl, { event: "notification", featureName: "가".repeat(61) });
+  const tooLong = await postTrigger(harness.baseUrl, { event: "kill", featureName: "가".repeat(61) });
   assert.equal(tooLong.response.status, 400);
   const offerWithName = await postTrigger(harness.baseUrl, { event: "offer", featureName: "x" });
   assert.equal(offerWithName.response.status, 400);

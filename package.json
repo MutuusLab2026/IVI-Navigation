@@ -8,10 +8,10 @@
     "build": "tsc --noEmit && vite build",
     "start": "node server/mock-server.mjs",
     "dispatcher": "node server/trigger-dispatcher.mjs",
-    "run:single": "node scripts/run-topology.mjs single",
-    "run:ab": "node scripts/run-topology.mjs ab",
     "trigger": "node scripts/direct-trigger.mjs",
-    "test:unleash": "node --test test/unleash-evaluator.test.mjs test/trigger-dispatcher.test.mjs test/mock-server-features.test.mjs test/unleash-feature-reconcile.test.mjs"
+    "test:integration": "node --test test/run-modes.test.mjs",
+    "test:unleash": "node --test test/unleash-evaluator.test.mjs test/trigger-dispatcher.test.mjs test/mock-server-features.test.mjs test/unleash-feature-reconcile.test.mjs",
+    "run": "node scripts/run-topology.mjs"
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^2.1.1",

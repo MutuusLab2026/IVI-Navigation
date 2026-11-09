@@ -17,21 +17,21 @@ export const KILL_FLOW_COPY: Record<
   { title: string; body: [string, string]; label: string; status: string }
 > = {
   request: {
-    title: "잠시 근처에 정차해 주세요",
-    body: ["현재 Feature에 이상이 감지되어", "기본 안전 동작으로 임시 수행 중입니다."],
-    label: "Kill Switch",
-    status: "정차 후 적용됩니다",
+    title: "잠시 정차를 부탁드려요",
+    body: ["기본 안전 동작으로 전환해 운전을 돕고 있어요.", "기능을 점검할 수 있도록 안전한 곳에 멈춰 주세요."],
+    label: "기본 안전 동작 중",
+    status: "정차 후 적용",
   },
   applying: {
-    title: "Kill Switch 적용 중",
-    body: ["정차 상태를 잠시 유지해 주세요.", "Safe Default로 전환하는 중입니다."],
-    label: "Kill Switch",
-    status: "적용 중",
+    title: "잠시만 기다려 주세요",
+    body: ["정차 상태를 조금만 유지해 주세요.", "점검이 필요한 기능을 안전한 설정으로 바꾸고 있어요."],
+    label: "안전한 설정으로 전환 중",
+    status: "",
   },
   applied: {
-    title: "Safe Default 전환 완료",
-    body: ["Kill Switch가 적용되어", "Safe Default로 전환되었습니다."],
-    label: "Safe Default",
+    title: "안전한 설정으로 전환했어요",
+    body: ["점검이 필요한 기능은 Safe Default로 전환됐어요.", "주변을 확인한 뒤 천천히 출발해 주세요."],
+    label: "Safe Default 적용 완료",
     status: "",
   },
 };

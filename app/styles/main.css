@@ -1685,7 +1685,7 @@ body,
 /* Scenario 1 (p1) Kill Switch flow card (KillFlowCard, K3): one card for the
    stop request, the 5 s apply (spinner) and the Safe Default done notice. A1 surface
    (#1F2123, #444746 hairline, 18 radius) with a darker full-width status row.
-   Spec: 744x272 at right 18 / bottom 145 (design px). The frame stays; only
+   Current size: 800x272 at right 18 / bottom 145 (design px). The frame stays; only
    the contents fade when the stage changes. No glow, pulse or red. */
 .kill-flow-layer {
   position: absolute;
@@ -1700,7 +1700,7 @@ body,
   right: calc(18 * var(--u));
   bottom: calc(145 * var(--u));
   box-sizing: border-box;
-  width: calc(744 * var(--u));
+  width: calc(800 * var(--u));
   height: calc(272 * var(--u));
   overflow: hidden;
   border: calc(1 * var(--u)) solid #444746;
