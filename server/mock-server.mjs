@@ -108,6 +108,7 @@ let currentState = "default";
 let transientExitTimer;
 let transientDismissTimer;
 let activationAppliedTimer;
+let autoDrivingTimer;
 let drivingSequenceTimers = [];
 let playbackStopHandled = false;
 let scenarioPhase = "idle";
@@ -187,6 +188,25 @@ function clearTransientTimers() {
   clearTimeout(transientDismissTimer);
   transientExitTimer = undefined;
   transientDismissTimer = undefined;
+}
+
+function clearAutoDrivingTimer() {
+  clearTimeout(autoDrivingTimer);
+  autoDrivingTimer = undefined;
+}
+function scheduleAutoDriving() {
+  clearAutoDrivingTimer();
+  if (runtimeInstance?.role !== "primary") return;
+  autoDrivingTimer = setTimeout(() => {
+    autoDrivingTimer = undefined;
+    if (currentState !== "active") return;
+    playbackStopHandled = false;
+    safeDefaultReceived = false;
+    scenarioPhase = "driving";
+    setView(activatedView);
+    broadcast("driving", "activation-auto-driving");
+    scheduleDrivingSequence();
+  }, scenarioTiming.activationAutoDriveMs);
 }
 
 function clearActivationAppliedTimer() {
@@ -289,6 +309,7 @@ function policyNameMessage() {
 }
 
 function broadcast(state, cause = "scenario") {
+  if (state !== "active") clearAutoDrivingTimer();
   clearTransientTimers();
   if (currentState !== state) stateSince = Date.now();
   currentState = state;
@@ -509,6 +530,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname === "/mock/action/notice-stopped") clearDrivingSequenceTimers();
     broadcast(action.to, `touch-${url.pathname.split("/").at(-1)}`);
     if (url.pathname === "/mock/action/trial-accept") scheduleActivationApplied();
+    if (url.pathname === "/mock/action/activation-confirm") scheduleAutoDriving();
     sendJson(response, 200, { status: "ok", state: currentState });
     return;
   }
@@ -543,6 +565,7 @@ async function shutdown(signal) {
   console.log(`\n[IVI MOCK] stopping (${signal})`);
   clearTransientTimers();
   clearActivationAppliedTimer();
+  clearAutoDrivingTimer();
   clearDrivingSequenceTimers();
 
   for (const client of clients) client.end();

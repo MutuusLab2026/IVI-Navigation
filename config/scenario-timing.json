@@ -1,4 +1,5 @@
 {
+  "activationAutoDriveMs": 5000,
   "followingDistanceStartMs": 8000,
   "followingDistanceDisplayMs": 14000,
   "icjcDisplayMs": 11800,

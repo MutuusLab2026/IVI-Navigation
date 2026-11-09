@@ -1,30 +1,17 @@
 #!/usr/bin/env node
 
 import http from "node:http";
+import { subscribeRcEvents } from "./rc-event-stream.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { instancesByVariant, loadTopology, VARIANTS } from "./topology.mjs";
+import { loadTopology } from "./topology.mjs";
 
 // Operation Web과 수동 Trigger는 4176 단일 진입점을 사용한다.
 //  - 기능제어: primary(4200)로 시나리오 이벤트를 전달한다.
 //  - A/B: {"event":"ab","ratio":{"a":..,"b":..}}를 받아 4201~4209에
 //    2D(A)/3D(B) 화면을 배정한 뒤 내부 start 이벤트를 전달한다.
 
-const COMMON_EVENTS = Object.freeze([
-  "reset",
-  "offer",
-  "offer-manual",
-  "deactivate",
-  "driving",
-  "distance-alert",
-  "icjc",
-  "notification",
-  "destination",
-  "kill",
-  "report",
-]);
-const COMMON_EVENT_SET = new Set(COMMON_EVENTS);
-const ALLOWED_EVENTS = new Set(["start", "ab", ...COMMON_EVENTS]);
+const ALLOWED_EVENTS = new Set(["offer", "kill", "deactivate", "reset", "ab-prepare", "ab"]);
 const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName"]);
 // `deactivate` only: name of the policy Operation Web turned off (banner text).
 const POLICY_NAME_MAX = 120;
@@ -193,7 +180,7 @@ function parseTriggerBody(body) {
     if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b < 0 || a > 100 || b > 100) {
       throw new HttpError(400, "INVALID_RATIO", '"ratio.a" and "ratio.b" must be 0..100');
     }
-    if (Math.abs(a + b - 100) > 0.5) {
+    if (Math.abs(a + b - 100) > 0.000001) {
       throw new HttpError(400, "INVALID_RATIO", '"ratio.a" + "ratio.b" must be 100');
     }
     ratio = { a, b };
@@ -221,230 +208,67 @@ function parseTriggerBody(body) {
 
 async function buildPlan({ body, topology }) {
   const { event, variant, instance, ratio, policyName } = parseTriggerBody(body);
-  if (!ALLOWED_EVENTS.has(event)) {
-    throw new HttpError(400, "UNSUPPORTED_EVENT", `Unsupported event: ${event}`, {
-      supportedEvents: [...ALLOWED_EVENTS],
-    });
-  }
-
-  const all = topology.all;
-  const variantTargets = (value) => {
-    if (!VARIANTS.includes(value)) {
-      throw new HttpError(400, "UNKNOWN_VARIANT", `Unknown variant: ${value}`, {
-        variants: [...VARIANTS],
-      });
-    }
-    const targets = instancesByVariant(topology, value);
-    if (!targets.length) {
-      throw new HttpError(409, "NO_INSTANCE_FOR_VARIANT", `No screen is assigned to variant ${value}`);
-    }
-    return targets;
-  };
-  const instanceTarget = (value) => {
-    const target = all.find((item) => item.id === value);
-    if (!target) {
-      throw new HttpError(400, "UNKNOWN_INSTANCE", `Unknown instance: ${value}`, {
-        instances: all.map((item) => item.id),
-      });
-    }
-    return target;
-  };
-
+  if (!ALLOWED_EVENTS.has(event)) throw new HttpError(400, "UNSUPPORTED_EVENT", "Unsupported event: " + event, { supportedEvents: [...ALLOWED_EVENTS] });
+  if (variant || instance) throw new HttpError(400, "INVALID_TARGET", "Public commands select their own screens; variant/instance are not supported.");
+  if (event === "ab-prepare") return { event, internalEvent: "reset", targets: topology.all, targetLabel: { rule: "ab-initial" } };
   if (event === "ab") {
-    if (!ratio) {
-      throw new HttpError(400, "RATIO_REQUIRED", 'event "ab" requires {"ratio":{"a":..,"b":..}}');
-    }
-    if (variant || instance) {
-      throw new HttpError(400, "INVALID_TARGET", "event \"ab\" assigns all A/B screens; do not send variant/instance");
-    }
-    const targets = topology.instances;
-    const aCount = Math.max(0, Math.min(targets.length, Math.round(targets.length * ratio.a / 100)));
-    const assignments = targets.map((target, index) => ({
-      target,
-      group: index < aCount ? "a" : "b",
-      view: index < aCount ? "2d" : "3d",
-    }));
-    return {
-      event,
-      internalEvent: "start",
-      targets: assignments.map((assignment) => assignment.target),
-      assignments,
-      resetFirst: true,
-      targetLabel: {
-        rule: "ratio",
-        ratio,
-        aCount,
-        bCount: targets.length - aCount,
-      },
-    };
+    if (!ratio) throw new HttpError(400, "RATIO_REQUIRED", "ab requires ratio.a and ratio.b");
+    const aCount = Math.round(topology.instances.length * ratio.a / 100);
+    const assignments = topology.instances.map((target, index) => ({ target, view: index < aCount ? "2d" : "3d" }));
+    return { event, internalEvent: "start", targets: topology.instances, assignments, resetFirst: true,
+      targetLabel: { rule: "ratio", ratio, aCount, bCount: topology.instances.length - aCount } };
   }
-
-  if (event === "start") {
-    if (instance) {
-      return {
-        event,
-        internalEvent: "start",
-        targets: [instanceTarget(instance)],
-        targetLabel: { instance },
-      };
-    }
-    if (variant) {
-      return {
-        event,
-        internalEvent: "start",
-        targets: variantTargets(variant),
-        targetLabel: { variant },
-      };
-    }
-    throw new HttpError(400, "TARGET_REQUIRED", "start requires variant or instance");
-  }
-
-  // 공통 시나리오 이벤트
-  if (instance) {
-    return {
-      event,
-      internalEvent: event,
-      targets: [instanceTarget(instance)],
-      targetLabel: { instance },
-      ...(event === "reset" ? { skipUnreachable: true } : {}),
-    };
-  }
-  if (variant) {
-    return {
-      event,
-      internalEvent: event,
-      targets: variantTargets(variant),
-      targetLabel: { variant },
-      ...(event === "reset" ? { skipUnreachable: true } : {}),
-    };
-  }
-  if (event === "reset") {
-    return {
-      event,
-      internalEvent: event,
-      targets: all,
-      targetLabel: { rule: "all" },
-      skipUnreachable: true,
-    };
-  }
-  // deactivate: Operation Web turned the policy off. p1 accepts it only on the
-  // activated screen (`active`); other states answer 409.
-  if (event === "offer" || event === "offer-manual" || event === "deactivate" || event === "notification") {
-    return {
-      event,
-      internalEvent: event,
-      targets: [topology.primary],
-      targetLabel: { rule: "primary", instance: topology.primary.id },
-      ...(policyName ? { extra: { policyName } } : {}),
-    };
-  }
-
-  // driving 이후 공통 이벤트는 지금 시나리오에 참여 중인 화면(기본 화면이 아닌 화면)에만 보낸다.
-  // 시나리오 1에서는 primary 1대, A/B에서는 start로 주행 중인 9대가 대상이 된다.
-  const probes = await Promise.all(
-    all.map(async (target) => ({ target, probe: await probeInstance(target) })),
-  );
-  const targets = probes
-    .filter(({ probe }) => probe.reachable && probe.state && probe.state !== "default")
-    .map(({ target }) => target);
-  if (!targets.length) {
-    throw new HttpError(409, "NO_ACTIVE_INSTANCE", "No screen is in an active scenario state");
-  }
-  return {
-    event,
-    internalEvent: event,
-    targets,
-    targetLabel: { rule: "active" },
-  };
+  if (event === "reset") return { event, internalEvent: "reset", targets: topology.all, targetLabel: { rule: "all" } };
+  return { event, internalEvent: event === "kill" ? "notification" : event, targets: [topology.primary],
+    targetLabel: { rule: "primary", instance: topology.primary.id }, ...(policyName ? { extra: { policyName } } : {}) };
 }
 
-async function handleTrigger({ entry, request, response, topology }) {
-  let body;
+function sendTriggerError(response, error) {
+  sendJson(response, error instanceof HttpError ? error.status : error.code === "BODY_TOO_LARGE" ? 413 : error.code === "INVALID_JSON" ? 400 : 500, {
+    ok: false, error: error.code ?? "INTERNAL", message: error.message, ...error.extra,
+  });
+}
+async function handleTrigger({ entry, request, response, topology, runtime, testOnly = false }) {
   try {
-    body = await readJsonBody(request);
-  } catch (error) {
-    sendJson(response, error.code === "BODY_TOO_LARGE" ? 413 : 400, {
-      ok: false,
-      error: error.code ?? "INVALID_JSON",
-      message: error.message,
-    });
-    return;
-  }
-
+    const body = await readJsonBody(request);
+    if (testOnly && !["offer", "kill", "ab", "reset"].includes(body?.event))
+      throw new HttpError(400, "UNSUPPORTED_EVENT", "Standalone commands: offer, kill, ab, reset.");
+    const result = await executeTrigger({ entry, body, topology, runtime });
+    sendJson(response, result.status, result.payload);
+  } catch (error) { sendTriggerError(response, error); }
+}
+function executeTrigger(args) {
+  const pending = args.runtime.queue.then(() => applyTrigger(args));
+  args.runtime.queue = pending.catch(() => {});
+  return pending;
+}
+async function applyTrigger({ entry, body, topology, runtime }) {
+  runtime.busy = true;
   try {
     const plan = await buildPlan({ body, topology });
-    let skipped = [];
-    let targets = plan.targets;
-
-    if (plan.skipUnreachable) {
-      const probes = await Promise.all(
-        targets.map(async (target) => ({ target, probe: await probeInstance(target) })),
-      );
-      skipped = probes.filter(({ probe }) => !probe.reachable).map(({ target }) => target.id);
-      targets = probes.filter(({ probe }) => probe.reachable).map(({ target }) => target);
+    if (plan.resetFirst || (plan.event === "offer" && runtime.displayMode === "ab")) {
+      const resets = await Promise.all(topology.all.map(target => forwardToInstance(target, "reset")));
+      if (resets.some(result => !result.ok)) throw new HttpError(502, "RESET_FAILED", "Could not prepare every screen; no start command was sent.");
     }
-
-    if (plan.resetFirst) {
-      // A/B 재배포는 이전 주행 상태에서도 가능해야 한다. 먼저 모든 대상을
-      // 2D 초기 상태로 되돌린 뒤, 같은 요청에서 새 view로 start한다.
-      await Promise.all(targets.map((target) => forwardToInstance(target, "reset")));
-    }
-    const assignmentByInstance = new Map(
-      (plan.assignments ?? []).map((assignment) => [assignment.target.id, assignment]),
-    );
-    const results = await Promise.all(
-      targets.map((target) => {
-        const assignment = assignmentByInstance.get(target.id);
-        return forwardToInstance(
-          target,
-          plan.internalEvent,
-          assignment ? { view: assignment.view } : plan.extra,
-        );
-      }),
-    );
-    const failed = results.filter((result) => !result.ok);
+    const assignments = new Map((plan.assignments ?? []).map(item => [item.target.id, item.view]));
+    const results = await Promise.all(plan.targets.map(target =>
+      forwardToInstance(target, plan.internalEvent, assignments.has(target.id) ? { view: assignments.get(target.id) } : plan.extra)));
+    const failed = results.filter(result => !result.ok);
     const ok = failed.length === 0;
-    const payload = {
-      ok,
-      event: plan.event,
-      internalEvent: plan.internalEvent,
-      target: plan.targetLabel,
-      requested: plan.targets.map((target) => target.id),
-      delivered: results.filter((result) => result.ok).length,
-      failed: failed.length,
-      ...(skipped.length ? { skipped } : {}),
-      results,
-      ...(ok ? {} : { error: "DELIVERY_FAILED", message: `${failed.length} screen(s) failed` }),
-    };
-    console.log(
-      `[DISPATCH] entry=${entry} event=${plan.event} target=${JSON.stringify(plan.targetLabel)} delivered=${payload.delivered} failed=${payload.failed}${skipped.length ? ` skipped=${skipped.join(",")}` : ""}`,
-    );
-    // deactivate: a screen state rejection (409 from p1) is passed on as 409
-    // so the caller can tell "not in the active screen" from a delivery error.
-    const stateRejected =
-      plan.event === "deactivate" && failed.length > 0 && failed.every((result) => result.status === 409);
-    sendJson(response, ok ? 200 : stateRejected ? 409 : 502, stateRejected ? { ...payload, error: "INVALID_STATE" } : payload);
-  } catch (error) {
-    if (error instanceof HttpError) {
-      console.error(`[DISPATCH][REJECT] entry=${entry} code=${error.code} message=${error.message}`);
-      sendJson(response, error.status, {
-        ok: false,
-        error: error.code,
-        message: error.message,
-        ...error.extra,
-      });
-      return;
+    if (ok) {
+      if (["ab", "ab-prepare"].includes(plan.event)) runtime.displayMode = "ab";
+      if (["offer", "reset"].includes(plan.event)) runtime.displayMode = "single";
     }
-    console.error(`[DISPATCH][ERROR] entry=${entry} ${error?.stack ?? error}`);
-    sendJson(response, 500, {
-      ok: false,
-      error: "INTERNAL",
-      message: error instanceof Error ? error.message : String(error),
-    });
-  }
+    const stateRejected = failed.length > 0 && failed.every(result => result.status === 409);
+    const payload = { ok, event: plan.event, internalEvent: plan.internalEvent, target: plan.targetLabel,
+      requested: plan.targets.map(target => target.id), delivered: results.length - failed.length, failed: failed.length, results,
+      ...(ok ? {} : { error: stateRejected ? "INVALID_STATE" : "DELIVERY_FAILED", message: failed.length + " screen(s) failed" }) };
+    console.log("[DISPATCH] entry=" + entry + " event=" + plan.event + " delivered=" + payload.delivered + " failed=" + payload.failed);
+    return { status: ok ? 200 : stateRejected ? 409 : 502, payload };
+  } finally { runtime.busy = false; }
 }
 
-async function sendHealth(response, topology) {
+async function sendHealth(response, topology, runtime) {
   const instances = await Promise.all(
     topology.all.map(async (instance) => {
       const probe = await probeInstance(instance);
@@ -462,6 +286,9 @@ async function sendHealth(response, topology) {
   sendJson(response, 200, {
     ok: true,
     dispatcher: "ok",
+    mode: runtime.mode,
+    displayMode: runtime.displayMode,
+    rcLink: runtime.rcLink?.status ?? null,
     primary: topology.primary.id,
     entries: topology.dispatcher,
     instances,
@@ -514,7 +341,7 @@ const WALL_HTML = `<!doctype html>
     try {
       const response = await fetch('/health', { cache: 'no-store' });
       const data = await response.json();
-      const items = (data.instances || []).filter((item) => item.reachable);
+      const items = (data.instances || []).filter((item) => item.reachable && (data.displayMode === 'ab' ? item.id !== data.primary : item.id === data.primary));
       const next = items.map((item) => item.id + ':' + item.port).join(',')
         + '|' + window.innerWidth + 'x' + window.innerHeight;
       if (!items.length) {
@@ -563,7 +390,7 @@ const WALL_HTML = `<!doctype html>
     }
   }
   refresh();
-  window.setInterval(refresh, 3000);
+  window.setInterval(refresh, 500);
 </script>
 </body>
 </html>`;
@@ -577,9 +404,9 @@ function sendWall(response) {
   response.end(WALL_HTML);
 }
 
-async function handleRequest({ entry, request, response, topology }) {
+async function handleRequest({ entry, request, response, topology, runtime }) {
   const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
-  const knownPath = url.pathname === "/mock/trigger"
+  const knownPath = url.pathname === "/mock/trigger" || url.pathname === "/mock/test-trigger"
     || url.pathname === "/health"
     || url.pathname === "/topology"
     || url.pathname === "/"
@@ -589,12 +416,14 @@ async function handleRequest({ entry, request, response, topology }) {
     sendCorsPreflight(response);
     return;
   }
-  if (request.method === "POST" && url.pathname === "/mock/trigger") {
-    await handleTrigger({ entry, request, response, topology });
+  if (request.method === "POST" && ["/mock/trigger", "/mock/test-trigger"].includes(url.pathname)) {
+    const expected = runtime.mode === "test" ? "/mock/test-trigger" : "/mock/trigger";
+    if (url.pathname !== expected) { sendJson(response, 403, { ok: false, error: "WRONG_MODE", message: "Current mode is " + runtime.mode + ". Use " + expected + "." }); return; }
+    await handleTrigger({ entry, request, response, topology, runtime, testOnly: runtime.mode === "test" });
     return;
   }
   if (request.method === "GET" && url.pathname === "/health") {
-    await sendHealth(response, topology);
+    await sendHealth(response, topology, runtime);
     return;
   }
   if (request.method === "GET" && url.pathname === "/topology") {
@@ -612,11 +441,14 @@ async function handleRequest({ entry, request, response, topology }) {
   });
 }
 
-export function createDispatcher({ topology = loadTopology() } = {}) {
+export function createDispatcher({ topology = loadTopology(), mode = process.env.IVI_RUN_MODE ?? "web", rcUrl = process.env.IVI_RC_EVENTS_URL ?? "http://192.168.219.100:8080/ivi/events" } = {}) {
+  if (!["web", "test"].includes(mode)) throw new Error("IVI_RUN_MODE must be web or test");
+  const runtime = { mode, displayMode: "single", busy: false, queue: Promise.resolve(), rcLink: null };
+  const bindHost = mode === "test" ? "127.0.0.1" : topology.dispatcher.host;
   const entries = [{ entry: "control", port: topology.dispatcher.controlPort }];
   const servers = entries.map(({ entry, port }) => {
     const server = http.createServer((request, response) => {
-      void handleRequest({ entry, request, response, topology }).catch((error) => {
+      void handleRequest({ entry, request, response, topology, runtime }).catch((error) => {
         console.error(`[DISPATCH][ERROR] entry=${entry} ${error?.stack ?? error}`);
         sendJson(response, 500, {
           ok: false,
@@ -645,13 +477,18 @@ export function createDispatcher({ topology = loadTopology() } = {}) {
           };
           server.once("error", onError);
           server.once("listening", onListening);
-          server.listen(port, topology.dispatcher.host);
+          server.listen(port, bindHost);
         })),
       );
     } catch (error) {
       await close();
       throw error;
     }
+    if (mode === "web" && rcUrl) runtime.rcLink = subscribeRcEvents({ url: rcUrl, onEvent: ({ event }) => {
+      void executeTrigger({ entry: "rc", body: { event: event === "notification" ? "kill" : event }, topology, runtime })
+        .then(result => { if (!result.payload.ok) console.error("[RC LINK] delivery failed: " + result.payload.error); })
+        .catch(error => console.error("[RC LINK] " + error.message));
+    } });
     for (const { entry, port } of servers) {
       console.log(`[DISPATCH] entry=${entry} listening=http://${topology.dispatcher.host}:${port}`);
     }
@@ -661,6 +498,7 @@ export function createDispatcher({ topology = loadTopology() } = {}) {
   }
 
   async function close() {
+    runtime.rcLink?.stop();
     await Promise.all(
       servers.map(({ server }) => new Promise((resolve) => {
         if (!server.listening) {
