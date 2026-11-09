@@ -66,7 +66,7 @@ export type MapScene = {
   // 3D view only (null: 2D, or the car models failed to load).
   vehicles: MapVehicles | null;
   install(scene: Scene, renderer: WebGLRenderer): void;
-  update(egoDistance: number, egoLateral: number, camera: Camera): void;
+  update(egoDistance: number, egoLateral: number, camera: Camera, hideBridges?: boolean): void;
   uninstall(): void;
 };
 
@@ -339,10 +339,10 @@ export async function loadMapScene(view: MapView, wall: boolean, options: MapSce
         scene.fog = null;
       }
     },
-    update(egoDistance, egoLateral, camera) {
+    update(egoDistance, egoLateral, camera, hideBridges = false) {
       // distance culling in the world frame (+ the camera frustum per mesh)
       for (const c of b.chunks) {
-        c.object.visible = Math.abs(c.x - egoLateral) < side &&
+        c.object.visible = !(hideBridges && c.object.userData.hideAfterIcjc) && Math.abs(c.x - egoLateral) < side &&
           c.y > egoDistance - behind &&
           c.y < egoDistance + ahead;
       }
