@@ -39,7 +39,7 @@ async function freeRange() {
   }
   throw new Error("No free test ports");
 }
-async function rig(mode, rcUrl = "") {
+async function rig(rcUrl = "") {
   const folder = mkdtempSync(path.join(os.tmpdir(), "ivi-run-modes-"));
   const basePort = await freeRange(), control = basePort - 2, primary = basePort - 1;
   const file = path.join(folder, "topology.json");
@@ -61,10 +61,10 @@ async function rig(mode, rcUrl = "") {
       children.push(child);
     }
     await Promise.all(topology.all.map(instance => wait(instance.url + "/health", () => true)));
-    dispatcher = createDispatcher({ topology, mode, rcUrl }); await dispatcher.listen();
+    dispatcher = createDispatcher({ topology, rcUrl }); await dispatcher.listen();
     const root = "http://127.0.0.1:" + control, p1 = "http://127.0.0.1:" + primary;
     return { root, p1, control, topology, children, logs, close,
-      send: body => request(root + (mode === "test" ? "/mock/test-trigger" : "/mock/trigger"), body),
+      send: body => request(root + "/mock/trigger", body),
       touch: action => request(p1 + "/mock/action/" + action, {}),
       state: () => request(p1 + "/health") };
   } catch (error) { await close(); throw error; }
@@ -88,12 +88,12 @@ test("standalone command grammar rejects removed commands and invalid ratios", (
   assert.deepEqual(parseCommand(["ab","60","40"]), { event: "ab", ratio: { a:60,b:40 } });
   for (const args of [["start"],["notification"],["start-ab"],["offer-manual"],["distance-alert"],["report"],["ab"],["ab","70","40"],["ab","NaN","50"],["ab","-1","101"],["kill","p1"]]) assert.throws(() => parseCommand(args));
 });
-test("Web integration: mode isolation, switching, automatic p1 start and complete K flow", async t => {
-  const r = await rig("web"); t.after(() => r.close());
+test("Shared server: Web delivery, screen switching, automatic p1 start and complete K flow", async t => {
+  const r = await rig(); t.after(() => r.close());
   await t.test("initial view and removed public events", async () => {
     const h = (await request(r.root + "/health")).body;
-    assert.equal(h.mode,"web"); assert.equal(h.displayMode,"single"); assert.equal(h.instances.length,10); assert.equal(h.rcLink,null);
-    assert.equal((await request(r.root + "/mock/test-trigger",{event:"offer"})).status,403);
+    assert.equal(h.mode,"auto"); assert.equal(h.displayMode,"single"); assert.equal(h.instances.length,10); assert.equal(h.rcLink,null);
+    assert.equal((await request(r.root + "/mock/test-trigger",{event:"offer"})).status,404);
     assert.equal((await fetch(r.root+"/mock/trigger",{method:"POST",body:"{"})).status,400);
     for (const event of ["notification","start","driving","offer-manual","distance-alert","icjc","destination","report"]) assert.equal((await r.send({event})).status,400);
   });
@@ -147,11 +147,13 @@ test("Web integration: mode isolation, switching, automatic p1 start and complet
     assert.ok(h.instances.filter(item=>item.reachable).every(item=>item.state==="default"));
   });
 });
-test("standalone mode isolates Web and RC, uses only four commands and supports both Windows entrypoints", async t => {
-  const r=await rig("test","http://127.0.0.1:1/should-not-connect");t.after(()=>r.close());
-  assert.equal((await request(r.root+"/mock/trigger",{event:"offer"})).status,403);
+test("Same RUN supports manual commands without Web and after Web requests, including Windows entrypoints", async t => {
+  const r=await rig();t.after(()=>r.close());
+  assert.equal((await request(r.root+"/mock/trigger",{event:"offer"})).status,200);
+  await r.send({event:"reset"});
   assert.equal((await request(r.root+"/health")).body.rcLink,null);
-  assert.equal((await r.send({event:"ab-prepare"})).status,400);
+  assert.equal((await r.send({event:"ab-prepare"})).status,200);
+  await r.send({event:"reset"});
   assert.equal((await r.send({event:"ab",ratio:{a:60,b:30}})).status,400);
   assert.equal((await r.send({event:"ab",ratio:{a:60,b:40}})).status,200);
   const h=(await request(r.root+"/health")).body,slots=h.instances.filter(i=>i.id!=="p1");
@@ -174,7 +176,7 @@ test("RC compatibility: legacy notification enters the same p1 Kill request thro
   const sse=httpServer((req,res)=>{res.writeHead(200,{"Content-Type":"text/event-stream"});res.write(": connected\n\n");subscribers.add(res);req.on("close",()=>subscribers.delete(res));});
   await new Promise(resolve=>sse.listen(0,"127.0.0.1",resolve));
   t.after(async()=>{sse.closeAllConnections();await new Promise(resolve=>sse.close(resolve));});
-  const r=await rig("web","http://127.0.0.1:"+sse.address().port+"/ivi/events");t.after(async()=>{await r.close();for(const res of subscribers)res.end();});
+  const r=await rig("http://127.0.0.1:"+sse.address().port+"/ivi/events");t.after(async()=>{await r.close();for(const res of subscribers)res.end();});
   await wait(r.root+"/health",h=>h.rcLink?.connected===true);
   for(const res of subscribers)res.write('event: ivi\ndata: {"event":"offer"}\n\n');
   await wait(r.p1+"/health",h=>h.state==="offer");

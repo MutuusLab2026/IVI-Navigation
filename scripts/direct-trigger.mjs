@@ -18,11 +18,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const body = parseCommand(process.argv.slice(2));
     const topology = loadTopology();
     const root = "http://" + (process.env.IVI_DISPATCH_HOST ?? "127.0.0.1") + ":" + (process.env.IVI_CONTROL_PORT ?? topology.dispatcher.controlPort);
-    const health = await fetch(root + "/health", { signal: AbortSignal.timeout(5000) }).then(response => response.json());
-    if (health.mode !== "test") throw new Error("Manual triggers require RUN-TEST.cmd. RUN.cmd is controlled by Web.");
-    const response = await fetch(root + "/mock/test-trigger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+    const response = await fetch(root + "/mock/trigger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
     const result = await response.json();
     if (!response.ok) throw new Error(result.message ?? result.error ?? "HTTP " + response.status);
-    console.log("[IVI TEST] " + JSON.stringify(result));
-  } catch (error) { console.error("[IVI TEST] " + error.message); process.exitCode = 1; }
+    console.log("[IVI TRIGGER] " + JSON.stringify(result));
+  } catch (error) { console.error("[IVI TRIGGER] " + error.message); process.exitCode = 1; }
 }

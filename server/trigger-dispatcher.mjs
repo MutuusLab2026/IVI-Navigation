@@ -228,11 +228,9 @@ function sendTriggerError(response, error) {
     ok: false, error: error.code ?? "INTERNAL", message: error.message, ...error.extra,
   });
 }
-async function handleTrigger({ entry, request, response, topology, runtime, testOnly = false }) {
+async function handleTrigger({ entry, request, response, topology, runtime }) {
   try {
     const body = await readJsonBody(request);
-    if (testOnly && !["offer", "kill", "ab", "reset"].includes(body?.event))
-      throw new HttpError(400, "UNSUPPORTED_EVENT", "Standalone commands: offer, kill, ab, reset.");
     const result = await executeTrigger({ entry, body, topology, runtime });
     sendJson(response, result.status, result.payload);
   } catch (error) { sendTriggerError(response, error); }
@@ -406,7 +404,7 @@ function sendWall(response) {
 
 async function handleRequest({ entry, request, response, topology, runtime }) {
   const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
-  const knownPath = url.pathname === "/mock/trigger" || url.pathname === "/mock/test-trigger"
+  const knownPath = url.pathname === "/mock/trigger"
     || url.pathname === "/health"
     || url.pathname === "/topology"
     || url.pathname === "/"
@@ -416,12 +414,11 @@ async function handleRequest({ entry, request, response, topology, runtime }) {
     sendCorsPreflight(response);
     return;
   }
-  if (request.method === "POST" && ["/mock/trigger", "/mock/test-trigger"].includes(url.pathname)) {
-    const expected = runtime.mode === "test" ? "/mock/test-trigger" : "/mock/trigger";
-    if (url.pathname !== expected) { sendJson(response, 403, { ok: false, error: "WRONG_MODE", message: "Current mode is " + runtime.mode + ". Use " + expected + "." }); return; }
-    await handleTrigger({ entry, request, response, topology, runtime, testOnly: runtime.mode === "test" });
+  if (request.method === "POST" && url.pathname === "/mock/trigger") {
+    await handleTrigger({ entry, request, response, topology, runtime });
     return;
   }
+
   if (request.method === "GET" && url.pathname === "/health") {
     await sendHealth(response, topology, runtime);
     return;
@@ -441,10 +438,9 @@ async function handleRequest({ entry, request, response, topology, runtime }) {
   });
 }
 
-export function createDispatcher({ topology = loadTopology(), mode = process.env.IVI_RUN_MODE ?? "web", rcUrl = process.env.IVI_RC_EVENTS_URL ?? "http://192.168.219.100:8080/ivi/events" } = {}) {
-  if (!["web", "test"].includes(mode)) throw new Error("IVI_RUN_MODE must be web or test");
-  const runtime = { mode, displayMode: "single", busy: false, queue: Promise.resolve(), rcLink: null };
-  const bindHost = mode === "test" ? "127.0.0.1" : topology.dispatcher.host;
+export function createDispatcher({ topology = loadTopology(), rcUrl = process.env.IVI_RC_EVENTS_URL ?? "http://192.168.219.100:8080/ivi/events" } = {}) {
+  const runtime = { mode: "auto", displayMode: "single", busy: false, queue: Promise.resolve(), rcLink: null };
+  const bindHost = topology.dispatcher.host;
   const entries = [{ entry: "control", port: topology.dispatcher.controlPort }];
   const servers = entries.map(({ entry, port }) => {
     const server = http.createServer((request, response) => {
@@ -484,7 +480,7 @@ export function createDispatcher({ topology = loadTopology(), mode = process.env
       await close();
       throw error;
     }
-    if (mode === "web" && rcUrl) runtime.rcLink = subscribeRcEvents({ url: rcUrl, onEvent: ({ event }) => {
+    if (rcUrl && rcUrl !== "off") runtime.rcLink = subscribeRcEvents({ url: rcUrl, onEvent: ({ event }) => {
       void executeTrigger({ entry: "rc", body: { event: event === "notification" ? "kill" : event }, topology, runtime })
         .then(result => { if (!result.payload.ok) console.error("[RC LINK] delivery failed: " + result.payload.error); })
         .catch(error => console.error("[RC LINK] " + error.message));

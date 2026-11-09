@@ -9,9 +9,8 @@
     "start": "node server/mock-server.mjs",
     "dispatcher": "node server/trigger-dispatcher.mjs",
     "trigger": "node scripts/direct-trigger.mjs",
-    "run:web": "node scripts/run-topology.mjs web",
-    "run:test": "node scripts/run-topology.mjs test",
-    "test:integration": "node --test test/run-modes.test.mjs"
+    "test:integration": "node --test test/run-modes.test.mjs",
+    "run": "node scripts/run-topology.mjs"
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^2.1.1",

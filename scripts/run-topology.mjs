@@ -6,10 +6,9 @@ import net from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { loadTopology } from "../server/topology.mjs";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const mode = process.argv[2] ?? "web";
-const options = process.argv.slice(3);
-if (!["web", "test"].includes(mode) || options.some(value => !["--no-browser", "--kiosk"].includes(value))) {
-  console.error("Usage: RUN.cmd [--kiosk] | RUN-TEST.cmd [--kiosk]"); process.exit(1);
+const options = process.argv.slice(2);
+if (options.some(value => value !== "--no-browser")) {
+  console.error("Usage: RUN.cmd"); process.exit(1);
 }
 const topology = loadTopology();
 const children = [];
@@ -39,8 +38,8 @@ async function checkFree(port, host) {
   });
 }
 try {
-  const bindHost = mode === "test" ? "127.0.0.1" : topology.screen.bindHost;
-  await checkFree(topology.dispatcher.controlPort, mode === "test" ? "127.0.0.1" : topology.dispatcher.host);
+  const bindHost = topology.screen.bindHost;
+  await checkFree(topology.dispatcher.controlPort, topology.dispatcher.host);
   for (const instance of topology.all) await checkFree(instance.port, bindHost);
   if (process.env.IVI_SKIP_BUILD !== "1") {
     for (const args of [["node_modules/typescript/bin/tsc", "--noEmit"], ["node_modules/vite/bin/vite.js", "build"]]) {
@@ -49,10 +48,10 @@ try {
     }
   }
   if (!existsSync(path.join(ROOT, "dist/index.html"))) throw new Error("Missing dist/index.html. Run npm.cmd run build.");
-  console.log("[IVI] mode=" + mode + " (p1 and all nine A/B servers)");
-  start("dispatcher", ["server/trigger-dispatcher.mjs"], { IVI_TOPOLOGY: topology.file, IVI_RUN_MODE: mode });
+  console.log("[IVI] shared Web/manual server (p1 and all nine A/B servers)");
+  start("dispatcher", ["server/trigger-dispatcher.mjs"], { IVI_TOPOLOGY: topology.file });
   for (const instance of topology.all) start(instance.id, ["server/mock-server.mjs"], {
-    IVI_TOPOLOGY: topology.file, IVI_RUN_MODE: mode, IVI_INSTANCE: instance.id,
+    IVI_TOPOLOGY: topology.file, IVI_INSTANCE: instance.id,
     IVI_MOCK_HOST: bindHost, IVI_MOCK_PORT: String(instance.port),
     IVI_INITIAL_VIEW: instance.id === topology.primary.id ? topology.primary.view : "2d",
     IVI_RC_EVENTS_URL: "",
@@ -67,12 +66,6 @@ try {
     await delay(250);
   }
   if (!ready) throw new Error("IVI servers did not become ready.");
-  console.log("[IVI] ready: " + viewUrl + " mode=" + mode);
-  if (!options.includes("--no-browser")) {
-    const edge = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles].filter(Boolean).map(folder => path.join(folder, "Microsoft/Edge/Application/msedge.exe")).find(existsSync);
-    if (!edge) throw new Error("Microsoft Edge was not found. Open " + viewUrl + " manually, or use --no-browser.");
-    const args = options.includes("--kiosk") ? ["--kiosk", viewUrl, "--edge-kiosk-type=fullscreen", "--no-first-run"] : ["--new-window", viewUrl];
-    const browser = spawn(edge, args, { stdio: "ignore", detached: true, windowsHide: true });
-    browser.once("error", error => console.error("[IVI] browser: " + error.message)); browser.unref();
-  }
+  console.log("[IVI] ready: " + viewUrl);
+  console.log("[IVI] Open the URL manually. Web and TRIGGER.cmd use this same server.");
 } catch (error) { console.error("[IVI][ERROR] " + error.message); shutdown("startup failed", 1); process.exitCode = 1; }
