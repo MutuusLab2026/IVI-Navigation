@@ -8,9 +8,9 @@
     "build": "tsc --noEmit && vite build",
     "start": "node server/mock-server.mjs",
     "dispatcher": "node server/trigger-dispatcher.mjs",
-    "run:single": "node scripts/run-topology.mjs single",
-    "run:ab": "node scripts/run-topology.mjs ab",
-    "trigger": "node scripts/direct-trigger.mjs"
+    "trigger": "node scripts/direct-trigger.mjs",
+    "test:integration": "node --test test/run-modes.test.mjs",
+    "run": "node scripts/run-topology.mjs"
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^2.1.1",
