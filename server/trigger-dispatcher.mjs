@@ -6,6 +6,7 @@ import { subscribeRcEvents } from "./rc-event-stream.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadTopology } from "./topology.mjs";
+import { createUnleashEvaluator } from "./unleash-evaluator.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -31,17 +32,21 @@ const FEATURE_IDS = new Set(Object.keys(FEATURE_CONFIG));
 //  - 기능제어: primary(4200)로 시나리오 이벤트를 전달한다.
 //  - A/B: {"event":"ab","ratio":{"a":..,"b":..}}를 받아 4201~4209에
 //    2D(A)/3D(B) 화면을 배정한 뒤 내부 start 이벤트를 전달한다.
+//    선택 필드 "flag"가 있으면 dispatcher의 Unleash 평가 결과를 사용하고,
+//    SDK가 꺼져 있거나 평가할 수 없으면 같은 ratio 규칙으로 폴백한다.
 //  - 기능제어 Feature 값: Operation Web이 정한 값을 {"event":"feature",...}로 받아 p1에 전달한다.
 //    Unleash를 쓰지 않으며, 값의 정본은 웹이 보낸 마지막 명령이다(기본 ON).
 
 // Public commands (the same set Web and TRIGGER.cmd use). `feature` is Operation Web's
 // per-Feature on/off command for p1 (value carried in the event, no Unleash).
 const ALLOWED_EVENTS = new Set(["offer", "kill", "deactivate", "reset", "ab-prepare", "ab", "feature"]);
-const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName", "featureId", "enabled", "featureName"]);
+const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName", "flag", "featureId", "enabled", "featureName"]);
 // `deactivate` only: name of the policy Operation Web turned off (banner text).
 const POLICY_NAME_MAX = 120;
 // `kill` only: the Feature the Kill Switch is about (card wording).
 const FEATURE_NAME_MAX = 60;
+const FLAG_MAX = 120;
+const FLAG_PATTERN = /^AB\.[A-Za-z0-9_.-]+$/;
 const FEATURE_ID_PATTERN = /^FEAT-\d{5}$/;
 const MAX_BODY_BYTES = 16_384;
 const CORS_ORIGIN = process.env.IVI_DISPATCH_CORS_ORIGIN ?? "*";
@@ -200,7 +205,7 @@ function parseTriggerBody(body) {
   let featureName;
   let enabled;
   if (event === "feature") {
-    if (variant || instance || body.ratio !== undefined || body.policyName !== undefined) {
+    if (variant || instance || body.ratio !== undefined || body.flag !== undefined || body.policyName !== undefined) {
       throw new HttpError(400, "INVALID_TARGET", 'event "feature" accepts only featureId and enabled');
     }
     if (typeof body.featureId !== "string" || !FEATURE_ID_PATTERN.test(body.featureId.trim())) {
@@ -262,6 +267,21 @@ function parseTriggerBody(body) {
     throw new HttpError(400, "INVALID_RATIO", '"ratio" is only valid with event "ab"');
   }
 
+  let flag;
+  if (body.flag !== undefined) {
+    if (event !== "ab") {
+      throw new HttpError(400, "INVALID_REQUEST", '"flag" is only valid with event "ab"');
+    }
+    if (typeof body.flag !== "string") {
+      throw new HttpError(400, "INVALID_REQUEST", '"flag" must be a string');
+    }
+    const value = body.flag.trim();
+    if (!value || value.length > FLAG_MAX || !FLAG_PATTERN.test(value)) {
+      throw new HttpError(400, "INVALID_REQUEST", `"flag" must match ${FLAG_PATTERN} and be at most ${FLAG_MAX} characters`);
+    }
+    flag = value;
+  }
+
   let policyName;
   if (body.policyName !== undefined && body.policyName !== null) {
     if (event !== "deactivate") {
@@ -276,11 +296,11 @@ function parseTriggerBody(body) {
     policyName = body.policyName.trim() || undefined;
   }
 
-  return { event, variant, instance, ratio, policyName, featureId, featureName, enabled };
+  return { event, variant, instance, ratio, policyName, flag, featureId, featureName, enabled };
 }
 
-async function buildPlan({ body, topology }) {
-  const { event, variant, instance, ratio, policyName, featureId, featureName, enabled } = parseTriggerBody(body);
+async function buildPlan({ body, topology, unleash }) {
+  const { event, variant, instance, ratio, policyName, flag, featureId, featureName, enabled } = parseTriggerBody(body);
   if (!ALLOWED_EVENTS.has(event)) throw new HttpError(400, "UNSUPPORTED_EVENT", "Unsupported event: " + event, { supportedEvents: [...ALLOWED_EVENTS] });
   if (variant || instance) throw new HttpError(400, "INVALID_TARGET", "Public commands select their own screens; variant/instance are not supported.");
   if (event === "ab-prepare") return { event, internalEvent: "reset", targets: topology.all, targetLabel: { rule: "ab-initial" } };
@@ -296,10 +316,49 @@ async function buildPlan({ body, topology }) {
   }
   if (event === "ab") {
     if (!ratio) throw new HttpError(400, "RATIO_REQUIRED", "ab requires ratio.a and ratio.b");
-    const aCount = Math.round(topology.instances.length * ratio.a / 100);
-    const assignments = topology.instances.map((target, index) => ({ target, view: index < aCount ? "2d" : "3d" }));
-    return { event, internalEvent: "start", targets: topology.instances, assignments, resetFirst: true,
-      targetLabel: { rule: "ratio", ratio, aCount, bCount: topology.instances.length - aCount } };
+    const targets = topology.instances;
+    const aCount = Math.max(0, Math.min(targets.length, Math.round(targets.length * ratio.a / 100)));
+    let assignments = targets.map((target, index) => ({
+      target,
+      group: index < aCount ? "a" : "b",
+      view: index < aCount ? "2d" : "3d",
+    }));
+    let assignment = {
+      source: "ratio",
+      ...(flag ? { reason: "sdk-off" } : {}),
+      ...(flag ? { flag } : {}),
+      aCount,
+      bCount: targets.length - aCount,
+      perScreen: assignments.map((item) => ({
+        instance: item.target.id,
+        variant: item.group.toUpperCase(),
+        view: item.view,
+      })),
+    };
+    // When Operation Web names the A/B policy Flag, the Unleash SDK decides each screen's Variant.
+    // Without the SDK (or without a flag) the ratio above is used, so the A/B counts stay the same.
+    if (flag && unleash?.mode !== "off") {
+      assignment = await unleash.assignAb({
+        flag,
+        slots: targets.map((target) => target.id),
+        ratio,
+      });
+      const assignmentByInstance = new Map((assignment.perScreen ?? []).map((item) => [item.instance, item]));
+      assignments = targets.map((target, index) => {
+        const evaluated = assignmentByInstance.get(target.id);
+        const group = evaluated?.variant === "B" ? "b" : evaluated?.variant === "A" ? "a" : index < aCount ? "a" : "b";
+        return { target, group, view: group === "a" ? "2d" : "3d" };
+      });
+    }
+    return {
+      event,
+      internalEvent: "start",
+      targets: assignments.map((item) => item.target),
+      assignments,
+      assignment,
+      resetFirst: true,
+      targetLabel: { rule: "ratio", ratio, aCount, bCount: targets.length - aCount },
+    };
   }
   if (event === "reset") return { event, internalEvent: "reset", targets: topology.all, targetLabel: { rule: "all" } };
   // kill may name the Feature so the vehicle cards say which one; deactivate may carry policyName.
@@ -317,10 +376,10 @@ function sendTriggerError(response, error) {
     ok: false, error: error.code ?? "INTERNAL", message: error.message, ...error.extra,
   });
 }
-async function handleTrigger({ entry, request, response, topology, runtime }) {
+async function handleTrigger({ entry, request, response, topology, unleash, runtime }) {
   try {
     const body = await readJsonBody(request);
-    const result = await executeTrigger({ entry, body, topology, runtime });
+    const result = await executeTrigger({ entry, body, topology, unleash, runtime });
     sendJson(response, result.status, result.payload);
   } catch (error) { sendTriggerError(response, error); }
 }
@@ -329,10 +388,11 @@ function executeTrigger(args) {
   args.runtime.queue = pending.catch(() => {});
   return pending;
 }
-async function applyTrigger({ entry, body, topology, runtime }) {
+async function applyTrigger({ entry, body, topology, unleash, runtime }) {
   runtime.busy = true;
   try {
-    const plan = await buildPlan({ body, topology });
+    const plan = await buildPlan({ body, topology, unleash });
+    if (plan.assignment) runtime.lastAbAssignment = plan.assignment;
     if (plan.feature) {
       // Per-Feature command: the value in the event is the value. Remember it (the dispatcher re-applies it to p1
       // if p1 restarts, see reconcileFeatures) and forward it to p1.
@@ -388,13 +448,14 @@ async function applyTrigger({ entry, body, topology, runtime }) {
     const stateRejected = failed.length > 0 && failed.every(result => result.status === 409);
     const payload = { ok, event: plan.event, internalEvent: plan.internalEvent, target: plan.targetLabel,
       requested: plan.targets.map(target => target.id), delivered: results.length - failed.length, failed: failed.length, results,
+      ...(plan.assignment ? { assignment: plan.assignment } : {}),
       ...(ok ? {} : { error: stateRejected ? "INVALID_STATE" : "DELIVERY_FAILED", message: failed.length + " screen(s) failed" }) };
     console.log("[DISPATCH] entry=" + entry + " event=" + plan.event + " delivered=" + payload.delivered + " failed=" + payload.failed);
     return { status: ok ? 200 : stateRejected ? 409 : 502, payload };
   } finally { runtime.busy = false; }
 }
 
-async function sendHealth(response, topology, runtime) {
+async function sendHealth(response, topology, unleash, runtime) {
   const instances = await Promise.all(
     topology.all.map(async (instance) => {
       const probe = await probeInstance(instance);
@@ -415,7 +476,9 @@ async function sendHealth(response, topology, runtime) {
     mode: runtime.mode,
     displayMode: runtime.displayMode,
     rcLink: runtime.rcLink?.status ?? null,
-    capabilities: ["feature-flag", "kill-feature"],
+    capabilities: ["ab-flag", "feature-flag", "kill-feature"],
+    unleash: unleash.status(),
+    lastAbAssignment: runtime.lastAbAssignment,
     features: [...runtime.featureStates.values()].map((state) => ({
       featureId: state.featureId,
       enabled: state.desired,
@@ -537,7 +600,7 @@ function sendWall(response) {
   response.end(WALL_HTML);
 }
 
-async function handleRequest({ entry, request, response, topology, runtime }) {
+async function handleRequest({ entry, request, response, topology, unleash, runtime }) {
   const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
   const knownPath = url.pathname === "/mock/trigger"
     || url.pathname === "/health"
@@ -550,12 +613,12 @@ async function handleRequest({ entry, request, response, topology, runtime }) {
     return;
   }
   if (request.method === "POST" && url.pathname === "/mock/trigger") {
-    await handleTrigger({ entry, request, response, topology, runtime });
+    await handleTrigger({ entry, request, response, topology, unleash, runtime });
     return;
   }
 
   if (request.method === "GET" && url.pathname === "/health") {
-    await sendHealth(response, topology, runtime);
+    await sendHealth(response, topology, unleash, runtime);
     return;
   }
   if (request.method === "GET" && url.pathname === "/topology") {
@@ -576,8 +639,12 @@ async function handleRequest({ entry, request, response, topology, runtime }) {
 export function createDispatcher({
   topology = loadTopology(),
   rcUrl = process.env.IVI_RC_EVENTS_URL ?? "http://192.168.219.100:8080/ivi/events",
+  unleash,
   featureReconcileMs,
 } = {}) {
+  // A/B Test만 Unleash를 쓴다. 기능제어 Feature는 이 평가기를 보지 않는다.
+  const evaluator = unleash ?? createUnleashEvaluator();
+  const ownsEvaluator = !unleash;
   const reconcileIntervalMs = positiveInteger(featureReconcileMs, DEFAULT_FEATURE_RECONCILE_MS);
   const runtime = {
     mode: "auto",
@@ -585,6 +652,7 @@ export function createDispatcher({
     busy: false,
     queue: Promise.resolve(),
     rcLink: null,
+    lastAbAssignment: null,
     featureStates: new Map(
       Object.values(FEATURE_CONFIG).map((feature) => [feature.featureId, {
         ...feature,
@@ -604,7 +672,7 @@ export function createDispatcher({
   const entries = [{ entry: "control", port: topology.dispatcher.controlPort }];
   const servers = entries.map(({ entry, port }) => {
     const server = http.createServer((request, response) => {
-      void handleRequest({ entry, request, response, topology, runtime }).catch((error) => {
+      void handleRequest({ entry, request, response, topology, unleash: evaluator, runtime }).catch((error) => {
         console.error(`[DISPATCH][ERROR] entry=${entry} ${error?.stack ?? error}`);
         sendJson(response, 500, {
           ok: false,
@@ -641,7 +709,7 @@ export function createDispatcher({
       throw error;
     }
     if (rcUrl && rcUrl !== "off") runtime.rcLink = subscribeRcEvents({ url: rcUrl, onEvent: ({ event }) => {
-      void executeTrigger({ entry: "rc", body: { event: event === "notification" ? "kill" : event }, topology, runtime })
+      void executeTrigger({ entry: "rc", body: { event: event === "notification" ? "kill" : event }, topology, unleash: evaluator, runtime })
         .then(result => { if (!result.payload.ok) console.error("[RC LINK] delivery failed: " + result.payload.error); })
         .catch(error => console.error("[RC LINK] " + error.message));
     } });
@@ -658,6 +726,7 @@ export function createDispatcher({
     runtime.featureClosed = true;
     clearInterval(runtime.featureReconcileTimer);
     runtime.featureReconcileTimer = null;
+    if (ownsEvaluator) evaluator.close();
     runtime.rcLink?.stop();
     await Promise.all(
       servers.map(({ server }) => new Promise((resolve) => {

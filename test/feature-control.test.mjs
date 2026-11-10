@@ -3,6 +3,7 @@ import http from "node:http";
 import test from "node:test";
 import { createDispatcher } from "../server/trigger-dispatcher.mjs";
 import { loadTopology } from "../server/topology.mjs";
+import { createUnleashEvaluator } from "../server/unleash-evaluator.mjs";
 
 // 기능제어(시나리오 1)의 Feature 값은 Operation Web이 `feature` 이벤트에 실어 보낸 값이 전부다.
 // dispatcher에는 Unleash가 없고, p1이 다시 시작되거나 초기화되어도 마지막 웹 값으로 맞춘다.
@@ -32,7 +33,7 @@ const listen = (server) => new Promise((resolve, reject) => {
   });
 });
 
-async function createHarness() {
+async function createHarness({ unleash = createUnleashEvaluator({ mode: "off" }) } = {}) {
   // p1처럼 동작하는 화면 서버: Feature는 모두 ON으로 시작하고, `reset`은 Feature 값을 바꾸지 않는다.
   const features = { "FEAT-00022": true, "FEAT-00023": true, "FEAT-00024": true };
   const received = [];
@@ -66,7 +67,7 @@ async function createHarness() {
     instances,
     all: base.primaryIsSeparate ? [primary, ...instances] : instances,
   };
-  const dispatcher = createDispatcher({ topology, rcUrl: "off", featureReconcileMs: 20 });
+  const dispatcher = createDispatcher({ topology, rcUrl: "off", unleash, featureReconcileMs: 20 });
   await dispatcher.listen();
   const dispatcherPort = dispatcher.servers[0].server.address().port;
   return {
@@ -120,14 +121,43 @@ test("a feature event reaches p1 at once and its value is the only value", async
   assert.equal(entry.source, "push");
 });
 
-test("health reports the feature capabilities and no Unleash state", async (t) => {
+test("feature values never come from the Unleash SDK, even when it is ready and every flag is off", async (t) => {
+  // A/B Test용 SDK가 준비되어 있고 어떤 평가를 해도 "꺼짐"을 돌려주는 상황을 만든다.
+  // 기능제어 Feature는 이 평가기를 전혀 보지 않으므로 값은 웹이 보낸 값(기본 ON)만 따라야 한다.
+  const calls = [];
+  const hostileUnleash = {
+    mode: "server",
+    status: () => ({ mode: "server", ready: true, url: "http://127.0.0.1:1", lastSyncAt: new Date().toISOString(), lastError: null }),
+    assignAb: async (...args) => { calls.push(["assignAb", args]); return { source: "ratio", aCount: 0, bCount: 9, perScreen: [] }; },
+    evaluateFeature: async (...args) => { calls.push(["evaluateFeature", args]); return { available: true, enabled: false, reason: null }; },
+    onChange: (...args) => { calls.push(["onChange", args]); return () => {}; },
+    close: () => {},
+  };
+  const harness = await createHarness({ unleash: hostileUnleash });
+  t.after(() => harness.close());
+
+  await delay(150);
+  assert.deepEqual(harness.features, { "FEAT-00022": true, "FEAT-00023": true, "FEAT-00024": true });
+  const status = await health(harness.baseUrl);
+  assert.deepEqual(status.features.map((item) => [item.featureId, item.enabled, item.source]), [
+    ["FEAT-00022", true, "default"],
+    ["FEAT-00023", true, "default"],
+    ["FEAT-00024", true, "default"],
+  ]);
+  assert.equal(calls.some(([name]) => name === "evaluateFeature" || name === "onChange"), false);
+
+  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: false });
+  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: true });
+  await delay(100);
+  assert.equal(harness.features["FEAT-00022"], true);
+});
+
+test("health reports the feature and A/B capabilities", async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());
   const status = await health(harness.baseUrl);
-  assert.ok(status.capabilities.includes("feature-flag"));
-  assert.ok(status.capabilities.includes("kill-feature"));
-  assert.equal(status.capabilities.includes("ab-flag"), false);
-  assert.equal("unleash" in status, false);
+  assert.deepEqual(status.capabilities, ["ab-flag", "feature-flag", "kill-feature"]);
+  assert.equal(status.unleash.mode, "off");
   assert.deepEqual(status.features.map((item) => [item.featureId, item.enabled, item.source]), [
     ["FEAT-00022", true, "default"],
     ["FEAT-00023", true, "default"],
@@ -149,7 +179,7 @@ test("feature validation rejects unknown IDs, non-boolean values and other field
   const withPolicy = await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: true, policyName: "x" });
   assert.equal(withPolicy.response.status, 400);
   const withFlag = await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: true, flag: "AB.FEAT-00023.001" });
-  assert.equal(withFlag.response.status, 400, "flag is not a field of this dispatcher yet");
+  assert.equal(withFlag.response.status, 400, "flag belongs to the ab event only");
   const offerWithFeature = await postTrigger(harness.baseUrl, { event: "offer", featureId: "FEAT-00022" });
   assert.equal(offerWithFeature.response.status, 400);
   assert.equal(harness.received.length, 0, "nothing invalid reaches p1");

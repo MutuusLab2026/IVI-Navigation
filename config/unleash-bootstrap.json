@@ -1,0 +1,125 @@
+{
+  "version": 2,
+  "features": [
+    {
+      "name": "AB.FEAT-99999.1",
+      "description": "IVI Unleash SDK bootstrap A/B test flag",
+      "type": "experiment",
+      "project": "default",
+      "enabled": true,
+      "stale": false,
+      "strategies": [
+        {
+          "name": "flexibleRollout",
+          "parameters": {
+            "rollout": "100",
+            "stickiness": "userId",
+            "groupId": "AB.FEAT-99999.1"
+          },
+          "constraints": [],
+          "segments": [
+            1
+          ],
+          "variants": [
+            {
+              "name": "A",
+              "weight": 500,
+              "weightType": "variable",
+              "stickiness": "userId",
+              "payload": {
+                "type": "json",
+                "value": "{\"group\":\"표준 대조군\",\"mode\":\"2D 내비게이션\"}"
+              }
+            },
+            {
+              "name": "B",
+              "weight": 500,
+              "weightType": "variable",
+              "stickiness": "userId",
+              "payload": {
+                "type": "json",
+                "value": "{\"group\":\"비기너 맞춤형 실험군\",\"mode\":\"3D 내비게이션\"}"
+              }
+            }
+          ]
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "AB.RANDOM.1",
+      "description": "Random stickiness bootstrap fixture",
+      "type": "experiment",
+      "project": "default",
+      "enabled": true,
+      "stale": false,
+      "strategies": [
+        {
+          "name": "flexibleRollout",
+          "parameters": {
+            "rollout": "100",
+            "stickiness": "random",
+            "groupId": "AB.RANDOM.1"
+          },
+          "constraints": [],
+          "variants": [
+            {
+              "name": "A",
+              "weight": 500,
+              "stickiness": "random"
+            },
+            {
+              "name": "B",
+              "weight": 500,
+              "stickiness": "random"
+            }
+          ]
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "AB.NO-VARIANT.1",
+      "description": "No variant bootstrap fixture",
+      "type": "release",
+      "project": "default",
+      "enabled": true,
+      "stale": false,
+      "strategies": [
+        {
+          "name": "flexibleRollout",
+          "parameters": {
+            "rollout": "100",
+            "stickiness": "userId",
+            "groupId": "AB.NO-VARIANT.1"
+          },
+          "constraints": []
+        }
+      ],
+      "variants": []
+    }
+  ],
+  "segments": [
+    {
+      "id": 1,
+      "constraints": [
+        {
+          "contextName": "ageGroup",
+          "operator": "IN",
+          "values": [
+            "20대"
+          ],
+          "inverted": false,
+          "caseInsensitive": false
+        },
+        {
+          "contextName": "drivingYears",
+          "operator": "NUM_LT",
+          "value": "1",
+          "inverted": false,
+          "caseInsensitive": false
+        }
+      ]
+    }
+  ]
+}
