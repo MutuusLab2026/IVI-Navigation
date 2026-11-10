@@ -1,0 +1,14 @@
+{
+  "FEAT-00022": {
+    "label": "전방 안전거리 3단계",
+    "layer": "following-distance"
+  },
+  "FEAT-00023": {
+    "label": "급가속 억제",
+    "layer": "none"
+  },
+  "FEAT-00024": {
+    "label": "IC·JC 경로 사전 안내",
+    "layer": "icjc"
+  }
+}

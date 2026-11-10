@@ -10,6 +10,7 @@
     "dispatcher": "node server/trigger-dispatcher.mjs",
     "trigger": "node scripts/direct-trigger.mjs",
     "test:integration": "node --test test/run-modes.test.mjs",
+    "test:features": "node --test test/feature-control.test.mjs test/mock-server-features.test.mjs",
     "run": "node scripts/run-topology.mjs"
   },
   "dependencies": {
