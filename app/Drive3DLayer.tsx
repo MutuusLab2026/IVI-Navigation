@@ -85,6 +85,9 @@ type Drive3DLayerProps = {
   playbackStartMs: number;
   // The following-distance alert is currently shown.
   followingAlertActive: boolean;
+  // Feature FEAT-00022: when off the route keeps its normal colour and no
+  // following-distance cue is drawn, even if a stage was seen before.
+  followingDistanceEnabled?: boolean;
   // The IC/JC guidance is shown (starts the lane change if it has not yet).
   icjcActive: boolean;
   // Scenario time (ms) at which the drive stops moving (end of the drive).
@@ -480,6 +483,7 @@ export default function Drive3DLayer({
   playbackKey,
   playbackStartMs,
   followingAlertActive,
+  followingDistanceEnabled = true,
   icjcActive,
   playbackEndMs,
   onGuidanceChange,
@@ -507,6 +511,8 @@ export default function Drive3DLayer({
   // Read inside the frame loop so toggling it never restarts the drive.
   const alertActiveRef = useRef(followingAlertActive);
   alertActiveRef.current = followingAlertActive;
+  const followingDistanceEnabledRef = useRef(followingDistanceEnabled);
+  followingDistanceEnabledRef.current = followingDistanceEnabled;
   const icjcActiveRef = useRef(icjcActive);
   icjcActiveRef.current = icjcActive;
   const stopRequestedRef = useRef(stopRequested);
@@ -870,6 +876,11 @@ export default function Drive3DLayer({
       // the re-acceleration (same route, later in time).
       let resumeFrom: number | null = null;
       let resumeShift = 0;
+      // A second Kill Switch in the same drive: once the first stop-and-resume
+      // is over the braking is armed again. `baseShift` is the time shift of the
+      // drive profile in force (0 before the first stop, `resumeShift` after it),
+      // so the braking / resume maths keep working in profile time.
+      let baseShift = 0;
       // pull-in delay after the stop (lateral only), chosen with the traffic
       let resumePullDelay = 0;
       // Latest scenario time, read by the renderer (onDraw).
@@ -1216,10 +1227,23 @@ export default function Drive3DLayer({
         trafficClock += running ? Math.max(0, scenarioSeconds - frozenSeconds) : homeTraffic ? rawDt : 0;
         frozenSeconds = scenarioSeconds;
         scenarioNow = scenarioSeconds;
+        // New stop request after a finished stop-and-resume (second Kill Switch):
+        // wait until the re-acceleration and the pull-in are over, then arm again.
+        if (
+          resumeFrom !== null && stopRequestedRef.current && !resumeRequestedRef.current &&
+          scenarioSeconds - resumeFrom >= drive3d.stopOnNotice.resumeSeconds && pullOver < 0.02
+        ) {
+          baseShift = resumeShift;
+          brakeFrom = null;
+          resumeFrom = null;
+          stoppedNotified = false;
+        }
+        // Drive profile time (the scenario time minus the shift of earlier stops).
+        const profileNow = scenarioSeconds - baseShift;
         if (brakeFrom === null && running && stopRequestedRef.current) {
           // Not before the widened road with the shoulder (never mid-exit).
           brakeFrom = Math.max(
-            scenarioSeconds + drive3d.stopOnNotice.afterSeconds,
+            profileNow + drive3d.stopOnNotice.afterSeconds,
             secondsAtDistance(drive3d.stopOnNotice.notBeforeMeters),
           );
         }
@@ -1227,7 +1251,7 @@ export default function Drive3DLayer({
         const resumeSeconds = drive3d.stopOnNotice.resumeSeconds;
         if (
           resumeFrom === null && brakeFrom !== null && running && resumeRequestedRef.current &&
-          scenarioSeconds >= brakeFrom + brakeSeconds
+          profileNow >= brakeFrom + brakeSeconds
         ) {
           // Even re-acceleration from the stop to cruise over resumeSeconds,
           // then the normal profile shifted in time so the two join smoothly.
@@ -1274,10 +1298,10 @@ export default function Drive3DLayer({
             pullOver = pullOverOffsetMeters * (1 - smoothStep((t - resumePullDelay) / resumeSeconds));
           }
         } else {
-          const braking = brakeFrom !== null && scenarioSeconds > brakeFrom
-            ? brakingAt(scenarioSeconds, brakeFrom)
+          const braking = brakeFrom !== null && profileNow > brakeFrom
+            ? brakingAt(profileNow, brakeFrom)
             : null;
-          egoDistance = braking ? braking.distanceMeters : distanceAtSeconds(scenarioSeconds);
+          egoDistance = braking ? braking.distanceMeters : distanceAtSeconds(profileNow);
           speedLoss = braking?.speedLossMs ?? 0;
           pullOver = braking?.pullOverMeters ?? 0;
         }
@@ -1356,7 +1380,7 @@ export default function Drive3DLayer({
         }
         if (
           !stoppedNotified && brakeFrom !== null &&
-          scenarioSeconds >= brakeFrom + brakeSeconds + drive3d.stopOnNotice.killAfterStopSeconds
+          profileNow >= brakeFrom + brakeSeconds + drive3d.stopOnNotice.killAfterStopSeconds
         ) {
           stoppedNotified = true;
           cb.onStoppedForNotice?.();
@@ -1410,7 +1434,9 @@ export default function Drive3DLayer({
         // distance card) rather than the lead car's drawn position, so the lane
         // colour and the card change together (the car tracks the curve
         // closely, see leadCarTargetRel).
-        const stageNow = distanceStageFor(leadInLane ? leadPlannedGap : null);
+        const stageNow = followingDistanceEnabledRef.current
+          ? distanceStageFor(leadInLane ? leadPlannedGap : null)
+          : "normal";
         // B (Beginner Care): the card stage drives the effects. While it is
         // danger, one breathing phase is computed here and written to the
         // screen frame and card glow (and the v1 ribbon / chevrons on

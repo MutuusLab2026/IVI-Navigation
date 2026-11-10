@@ -79,6 +79,10 @@ const preNoticeDrivingStates = new Set(
   [...drivingStates].filter((state) => state !== "feature-problem-notification"),
 );
 const reportReadyStates = new Set(["destination-overview", "safe-default"]);
+// The Kill Switch request (`notification`) is accepted while driving and also
+// while driving on after a Kill Switch (safe-default-driving), so another
+// Feature can be killed in the same drive.
+const killRequestStates = new Set([...drivingStates, "safe-default-driving"]);
 const triggerRules = new Map([
   ["offer", { from: "default", to: "offer" }],
   ["offer-manual", { from: "default", to: "offer" }],
@@ -87,7 +91,7 @@ const triggerRules = new Map([
   ["start", { from: new Set(["default", "safe-default", "destination-overview"]), to: "driving" }],
   ["distance-alert", { from: preNoticeDrivingStates, to: "following-distance-alert" }],
   ["icjc", { from: preNoticeDrivingStates, to: "icjc-approach" }],
-  ["notification", { from: drivingStates, to: "feature-problem-notification" }],
+  ["notification", { from: killRequestStates, to: "feature-problem-notification" }],
   ["destination", { from: preNoticeDrivingStates, to: "destination-overview" }],
   // Manual Kill from the destination screen only. Scenario 1 (p1) applies the
   // Kill Switch itself once the car has stopped for the feature-problem notice
@@ -117,6 +121,28 @@ let safeDefaultReceived = false;
 // `policyName`), shown in the p1 notice banner; null → default wording.
 let deactivatedPolicyName = null;
 const POLICY_NAME_MAX = 120;
+// Feature flags owned by p1. When the dispatcher is active, Operation Web's
+// `feature` events (relayed by the dispatcher) set these values; they stay ON
+// by default so the screen is usable without a web.
+const featureFlags = {
+  "FEAT-00022": true,
+  "FEAT-00023": true,
+  "FEAT-00024": true,
+};
+const knownFeatureIds = new Set(Object.keys(featureFlags));
+
+// 사용자가 차량 화면(체험권 적용 완료 카드)에서 직접 끈 기능. 운영자 Flag(featureFlags)와 따로 둔다.
+// 우선순위: Kill Switch·Safe Default > 운영자 정책 > 사용자 설정. 그래서
+//  - 운영자가 꺼 둔 기능은 사용자가 켤 수 없고(요청 거절),
+//  - 안전 기능(ASIL 등급이 있는 기능)은 사용자가 끌 수 없다.
+// 실제로 동작하는 기능은 두 값을 합친 effectiveFeatureFlags()다. 새 체험권 제안(offer)이나 reset 때 비운다.
+const SAFETY_FEATURE_IDS = new Set(["FEAT-00022", "FEAT-00023"]);
+const userDisabledFeatures = new Set();
+function effectiveFeatureFlags() {
+  const effective = { ...featureFlags };
+  for (const id of userDisabledFeatures) effective[id] = false;
+  return effective;
+}
 // When the current state was entered (ms since epoch), for /health checks.
 let stateSince = Date.now();
 const transientRules = new Map([
@@ -238,6 +264,7 @@ function scheduleDrivingSequence() {
   drivingSequenceTimers = scheduledStates.map(([delayMs, state]) =>
     setTimeout(() => {
       if (currentState === "driving") {
+        if (state === "following-distance-alert" && !effectiveFeatureFlags()["FEAT-00022"]) return;
         scenarioPhase = state;
         broadcast(state, `driving-sequence-${state}`);
       }
@@ -250,6 +277,26 @@ function broadcastEvent(eventName, state) {
   for (const client of clients) {
     client.write(message);
   }
+}
+
+function featureFlagsMessage() {
+  return `event: features\ndata: ${JSON.stringify(featureFlags)}\n\n`;
+}
+
+function userFeaturesMessage() {
+  return `event: user-features\ndata: ${JSON.stringify([...userDisabledFeatures])}\n\n`;
+}
+
+function setUserDisabledFeatures(ids) {
+  userDisabledFeatures.clear();
+  for (const id of ids) userDisabledFeatures.add(id);
+  for (const client of clients) client.write(userFeaturesMessage());
+}
+
+function setFeatureFlag(featureId, enabled) {
+  if (featureFlags[featureId] === enabled) return;
+  featureFlags[featureId] = enabled;
+  for (const client of clients) client.write(featureFlagsMessage());
 }
 
 // A/B 화면의 2D↔3D 전환을 브라우저에 알린다. 화면은 start/reset에서만 바뀐다.
@@ -308,6 +355,29 @@ function policyNameMessage() {
   return `event: policy-name\ndata: ${JSON.stringify(deactivatedPolicyName ?? "")}\n\n`;
 }
 
+// Feature the current Kill Switch flow is about (`notification` may carry
+// `featureId` / `featureName`; the cards name it). null → generic wording.
+let killFeature = null;
+function normalizeKillFeature(payload) {
+  const id = typeof payload.featureId === "string" && /^FEAT-\d{5}$/.test(payload.featureId.trim()) ? payload.featureId.trim() : null;
+  const name = typeof payload.featureName === "string"
+    ? payload.featureName.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60)
+    : "";
+  if (!id && !name) return null;
+  return { id, name: name || null };
+}
+function killFeatureMessage() {
+  return `event: kill-feature\ndata: ${JSON.stringify(killFeature)}\n\n`;
+}
+
+// Features that were ON when the policy was turned off. The deactivation
+// notice lists only these (a Feature switched off earlier is not promised or
+// taken away again). Sent with the policy name, before the `deactivated` event.
+let deactivatedFeatureIds = Object.keys(featureFlags);
+function policyFeaturesMessage() {
+  return `event: policy-features\ndata: ${JSON.stringify(deactivatedFeatureIds)}\n\n`;
+}
+
 function broadcast(state, cause = "scenario") {
   if (state !== "active") clearAutoDrivingTimer();
   clearTransientTimers();
@@ -356,7 +426,8 @@ const server = createServer(async (request, response) => {
   if (
     url.pathname === "/mock/trigger" ||
     url.pathname === "/health" ||
-    url.pathname === "/runtime-config"
+    url.pathname === "/runtime-config" ||
+    url.pathname === "/mock/features"
   ) {
     allowCors(request, response);
     if (request.method === "OPTIONS") {
@@ -383,7 +454,14 @@ const server = createServer(async (request, response) => {
       view: currentView,
       port,
       acceptedEvent: "start",
+      features: { ...featureFlags },
+      userDisabledFeatures: [...userDisabledFeatures],
     });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/mock/features") {
+    sendJson(response, 200, { ...featureFlags });
     return;
   }
 
@@ -405,9 +483,15 @@ const server = createServer(async (request, response) => {
       Connection: "keep-alive",
     });
     clients.add(response);
-    if (currentState === "deactivated") response.write(policyNameMessage());
+    if (currentState === "deactivated") {
+      response.write(policyFeaturesMessage());
+      response.write(policyNameMessage());
+    }
     response.write(`event: scenario\ndata: ${currentState}\n\n`);
     response.write(`event: view\ndata: ${currentView}\n\n`);
+    response.write(featureFlagsMessage());
+    response.write(userFeaturesMessage());
+    if (killFeature) response.write(killFeatureMessage());
     request.on("close", () => clients.delete(response));
     return;
   }
@@ -416,6 +500,26 @@ const server = createServer(async (request, response) => {
     try {
       const payload = await readJson(request);
       const eventName = typeof payload.event === "string" ? payload.event.trim().toLowerCase() : "";
+      if (eventName === "feature") {
+        const featureId = typeof payload.featureId === "string" ? payload.featureId.trim().toUpperCase() : "";
+        if (!knownFeatureIds.has(featureId) || typeof payload.enabled !== "boolean") {
+          sendJson(response, 400, {
+            error: "feature requires a known featureId and boolean enabled",
+            instance: instanceId,
+            knownFeatureIds: [...knownFeatureIds],
+          });
+          return;
+        }
+        setFeatureFlag(featureId, payload.enabled);
+        sendJson(response, 200, {
+          status: "ok",
+          state: currentState,
+          featureId,
+          enabled: payload.enabled,
+          features: { ...featureFlags },
+        });
+        return;
+      }
       const requestedView = payload.view === "2d" || payload.view === "3d" ? payload.view : "";
       if (payload.view !== undefined && !requestedView) {
         sendJson(response, 400, {
@@ -427,6 +531,14 @@ const server = createServer(async (request, response) => {
       const policyName = eventName === "deactivate" ? normalizePolicyName(payload.policyName) : { name: null };
       if (policyName.error) {
         sendJson(response, 400, { error: policyName.error, instance: instanceId });
+        return;
+      }
+      if (eventName === "distance-alert" && !effectiveFeatureFlags()["FEAT-00022"]) {
+        sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00022", instance: instanceId });
+        return;
+      }
+      if (eventName === "icjc" && !effectiveFeatureFlags()["FEAT-00024"]) {
+        sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00024", instance: instanceId });
         return;
       }
       const rule = triggerRules.get(eventName);
@@ -459,8 +571,17 @@ const server = createServer(async (request, response) => {
         playbackStopHandled = false;
         safeDefaultReceived = false;
       }
-      if (eventName === "reset") clearActivationAppliedTimer();
+      if (["reset", "offer", "offer-manual"].includes(eventName) && userDisabledFeatures.size) setUserDisabledFeatures([]);
+      if (eventName === "reset") {
+        clearActivationAppliedTimer();
+        clearAutoDrivingTimer();
+        killFeature = null;
+      }
       if (eventName === "kill") safeDefaultReceived = true;
+      if (eventName === "notification") {
+        killFeature = normalizeKillFeature(payload);
+        for (const client of clients) client.write(killFeatureMessage());
+      }
       if (eventName === "destination") playbackStopHandled = true;
       if (["reset", "destination", "kill", "report"].includes(eventName)) {
         clearDrivingSequenceTimers();
@@ -481,7 +602,11 @@ const server = createServer(async (request, response) => {
       if (eventName === "reset") setView(initialView);
       if (eventName === "deactivate") {
         deactivatedPolicyName = policyName.name;
-        for (const client of clients) client.write(policyNameMessage());
+        deactivatedFeatureIds = Object.entries(effectiveFeatureFlags()).filter(([, enabled]) => enabled).map(([id]) => id);
+        for (const client of clients) {
+          client.write(policyFeaturesMessage());
+          client.write(policyNameMessage());
+        }
       }
       broadcast(rule.to, `operator-${eventName}`);
       if (eventName === "driving" || eventName === "start") {
@@ -512,8 +637,36 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  // 체험권 적용 완료 카드에서 사용자가 비안전 기능을 켜고 끈다.
+  if (request.method === "POST" && url.pathname === "/mock/action/user-feature") {
+    try {
+      const payload = await readJson(request);
+      const featureId = typeof payload.featureId === "string" ? payload.featureId.trim().toUpperCase() : "";
+      if (!knownFeatureIds.has(featureId) || typeof payload.enabled !== "boolean") {
+        sendJson(response, 400, { error: "user-feature requires a known featureId and boolean enabled", knownFeatureIds: [...knownFeatureIds] });
+        return;
+      }
+      const reject = (reason) => sendJson(response, 409, { ok: false, error: "USER_FEATURE_NOT_ALLOWED", reason, featureId, state: currentState });
+      if (currentState !== "activation-confirmed") return reject("state");
+      if (SAFETY_FEATURE_IDS.has(featureId)) return reject("safety");
+      if (!featureFlags[featureId]) return reject("operator-off");
+      const next = new Set(userDisabledFeatures);
+      if (payload.enabled) next.delete(featureId);
+      else next.add(featureId);
+      setUserDisabledFeatures(next);
+      sendJson(response, 200, { status: "ok", state: currentState, userDisabledFeatures: [...userDisabledFeatures] });
+    } catch {
+      sendJson(response, 400, { error: "Invalid JSON payload" });
+    }
+    return;
+  }
+
   if (request.method === "POST" && touchActions.has(url.pathname)) {
     const action = touchActions.get(url.pathname);
+    if (url.pathname === "/mock/action/icjc-progress" && !effectiveFeatureFlags()["FEAT-00024"]) {
+      sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00024", state: currentState });
+      return;
+    }
     if (currentState !== action.from) {
       sendJson(response, 409, {
         error: "Touch action is not valid in the current screen",

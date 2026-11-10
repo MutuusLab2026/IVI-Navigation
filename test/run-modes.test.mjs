@@ -127,7 +127,9 @@ test("Shared server: Web delivery, screen switching, automatic p1 start and comp
     assert.equal((await r.state()).body.state,"kill-applying");
     await wait(r.p1+"/health",h=>h.state==="kill-applied",6500);
     await wait(r.p1+"/health",h=>h.state==="safe-default-driving",5500);
-    assert.equal((await r.send({event:"kill"})).status,409);
+    // Unleash 브랜치: 정상 주행(safe-default-driving)에서 다른 Feature의 Kill Switch를 한 번 더 받는다(두 번째 Kill 시연).
+    assert.equal((await r.send({event:"kill"})).status,200);
+    assert.equal((await r.state()).body.state,"feature-problem-notification");
     assert.equal((await r.send({event:"reset"})).status,200);
   });
   await t.test("reset and policy deactivation cancel pending departure", async () => {
