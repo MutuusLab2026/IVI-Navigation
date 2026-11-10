@@ -109,3 +109,20 @@ GET :4176/health의 displayMode·instances로 확인한다. mode=auto는 공통 
 
 - npm.cmd run build
 - npm.cmd run test:integration
+
+## RC 중계 (기능제어, 2026-11-10)
+
+RC가 연결되면 기능제어(시나리오 1)의 모든 이벤트가 RC를 거쳐 오고, 연결되지 않으면 Web이 4176으로 직접 보낸다. A/B Test는 RC를 쓰지 않는다.
+dispatcher는 RC의 SSE(`IVI_RC_EVENTS_URL`, 기본 `http://192.168.219.100:8080/ivi/events`)에서 받은 이벤트를 공개 명령으로 바꿔 같은 처리 함수로 보낸다.
+
+| RC가 SSE로 보내는 이벤트 | dispatcher 명령 | LED | 도착 시점 | 추가 필드 |
+| --- | --- | --- | --- | --- |
+| offer | offer | O | LED 연출 후 약 20초 | 없음 |
+| notification | kill | O | 약 20초 | featureId, featureName |
+| deactivate | deactivate | X | 즉시. 대기 중인 offer는 RC가 취소 | policyName |
+| feature | feature | X | 즉시 | featureId, enabled |
+
+- 이벤트별로 허용된 추가 필드만 넘기고(나머지는 버림) 값의 형식 검증은 `parseTriggerBody`가 한다. 잘못된 값은 p1에 전달되지 않는다.
+- 알 수 없는 이벤트(`fault`, `reset`, `policy` 등)는 무시한다.
+- `deactivate`가 활성화 화면이 아닐 때 오면 409로 거절되고 로그에 `[RC LINK] delivery failed: INVALID_STATE`가 남는다(정상).
+- 테스트: `npm.cmd run test:rc`(6개).
