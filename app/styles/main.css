@@ -1771,12 +1771,6 @@ body,
   white-space: nowrap;
 }
 
-/* Feature 이름이 길어도 카드 밖으로 나가지 않고 말줄임표로 줄인다. */
-.kill-flow-card__line {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .kill-flow-card__row {
   position: relative;
   box-sizing: border-box;

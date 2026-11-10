@@ -9,8 +9,7 @@ import { ShieldCheckSolidIcon, ShieldPowerSolidIcon, WarningSolidIcon } from "./
 // → kill-applied (→ safe-default-driving: no card).
 export type KillFlowStage = "request" | "applying" | "applied";
 
-// All wording of the card in one place (spec §4-1, exact text). When the
-// request names the Feature (`featureName`), the body names it as well.
+// All wording of the card in one place (spec §4-1, exact text).
 export const KILL_FLOW_COPY: Record<
   KillFlowStage,
   // status "" → the status row shows the label only.
@@ -36,18 +35,6 @@ export const KILL_FLOW_COPY: Record<
   },
 };
 
-export function killFlowCopy(stage: KillFlowStage, featureName?: string | null) {
-  const base = KILL_FLOW_COPY[stage];
-  if (!featureName) return base;
-  const body: [string, string] =
-    stage === "request"
-      ? [`${featureName}에 이상이 감지되어`, base.body[1]]
-      : stage === "applying"
-        ? [base.body[0], `${featureName}을 Safe Default로 전환 중입니다.`]
-        : [`${featureName}에 Kill Switch가 적용되어`, base.body[1]];
-  return { ...base, body };
-}
-
 const ROW_SURFACE = "#16181A";
 
 const bigIcon: Record<KillFlowStage, ReactNode> = {
@@ -64,14 +51,12 @@ const rowIcon: Record<KillFlowStage, ReactNode> = {
 
 type KillFlowCardProps = {
   stage: KillFlowStage;
-  // Feature the Kill Switch is about (server `kill-feature` event). Missing → generic wording.
-  featureName?: string | null;
   // Server `transient-exit` for kill-applied: fade the whole card out.
   exiting?: boolean;
 };
 
-export default function KillFlowCard({ stage, featureName = null, exiting = false }: KillFlowCardProps) {
-  const copy = killFlowCopy(stage, featureName);
+export default function KillFlowCard({ stage, exiting = false }: KillFlowCardProps) {
+  const copy = KILL_FLOW_COPY[stage];
   return (
     <div className="hun-layer kill-flow-layer">
       <section
@@ -85,8 +70,9 @@ export default function KillFlowCard({ stage, featureName = null, exiting = fals
           <div className="kill-flow-card__copy">
             <div className="kill-flow-card__title">{copy.title}</div>
             <div className="kill-flow-card__body">
-              <div className="kill-flow-card__line">{copy.body[0]}</div>
-              <div className="kill-flow-card__line">{copy.body[1]}</div>
+              {copy.body[0]}
+              <br />
+              {copy.body[1]}
             </div>
           </div>
           {stage === "applying" && (

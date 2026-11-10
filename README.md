@@ -327,7 +327,7 @@ Content-Type: application/json
 - dispatcher는 웹이 마지막으로 보낸 값을 기억한다. p1이 다시 시작되어 모든 Feature가 ON으로 돌아오거나 p1이 잠시 응답하지 않아 명령이 실패해도, p1이 돌아오면 그 값으로 맞춘다(약 1초 간격 확인).
 - `reset`(데모 초기화)을 받으면 모든 Feature가 기본값 ON으로 돌아가고 p1에도 바로 반영된다.
 - 정책 단위의 켜기·끄기는 기존 `offer`/`deactivate`다. `deactivate`는 그 시점에 켜져 있던 기능만 해제 안내에 보여 준다.
-- `kill`에는 `featureId`(`FEAT-NNNNN`)와 `featureName`(60자 이하)을 선택으로 실을 수 있고, p1 카드가 그 기능 이름으로 안내한다. 이름이 없으면 기존 문구를 쓴다. Kill Switch 적용 뒤 정상 주행 중에도 `kill`을 한 번 더 받는다(두 번째 Kill Switch).
+- `kill`에는 `featureId`(`FEAT-NNNNN`)와 `featureName`(60자 이하)을 선택으로 실을 수 있고, 서버는 값을 받아 `kill-feature` 이벤트로 내보내지만, 지금 p1 Kill 카드는 main과 같은 기본 문구만 보여 주고 이름은 쓰지 않는다(문구 논의 뒤 다시 쓸 수 있게 필드는 남겨 둠, 2026-11-10). Kill Switch 적용 뒤 정상 주행 중에도 `kill`을 한 번 더 받는다(두 번째 Kill Switch).
 - 사용자 직접 끄기: 체험권 "적용되었습니다" 카드에서 안전 기능(FEAT-00022, FEAT-00023)은 잠겨 있고 FEAT-00024만 끌 수 있다. 우선순위는 Kill Switch·Safe Default > 운영자 정책 > 사용자 설정이며, 운영자가 꺼 둔 기능은 사용자가 켤 수 없다. IVI 안에서만 동작하며 웹과 동기화하지 않는다(`POST /mock/action/user-feature`).
 - 테스트: `npm.cmd run test:features`.
 
