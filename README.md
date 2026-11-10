@@ -331,6 +331,26 @@ Content-Type: application/json
 - 사용자 직접 끄기: 체험권 "적용되었습니다" 카드에서 안전 기능(FEAT-00022, FEAT-00023)은 잠겨 있고 FEAT-00024만 끌 수 있다. 우선순위는 Kill Switch·Safe Default > 운영자 정책 > 사용자 설정이며, 운영자가 꺼 둔 기능은 사용자가 켤 수 없다. IVI 안에서만 동작하며 웹과 동기화하지 않는다(`POST /mock/action/user-feature`).
 - 테스트: `npm.cmd run test:features`.
 
+## Unleash SDK로 A/B 배정 (시나리오 2, 선택)
+
+A/B Test의 대상군 배정을 dispatcher의 Unleash Node SDK로 평가할 수 있다. 기본값은 `off`라서 SDK 없이도 `ratio` 배정으로 똑같이 동작한다.
+기능제어(시나리오 1)는 Unleash를 쓰지 않는다. 실행법·폴백 사유·검증은 [`UNLEASH-SDK.md`](UNLEASH-SDK.md)에 있다.
+
+1. `.env.local.example`을 참고해 `.env.local`에 `IVI_UNLEASH_MODE=server`, `IVI_UNLEASH_URL`(예: `http://localhost:4242/unleash/api/`), `IVI_UNLEASH_CLIENT_TOKEN`을 넣는다(`bootstrap`은 `config/unleash-bootstrap.json`만 쓰며 네트워크가 필요 없다). 토큰은 저장소·로그·화면에 남기지 않는다.
+2. `RUN.cmd`를 다시 실행한 뒤 `curl.exe http://127.0.0.1:4176/health`에서 `capabilities`에 `ab-flag`, `unleash.ready=true`가 보이는지 확인한다.
+3. 웹이 `ab`에 정책 ID를 `flag`로 보내면 dispatcher가 실제 정책 Variant를 평가해 화면별 2D/3D를 정한다. 응답의 `assignment`와 `/health`의 `lastAbAssignment`에서 `source`(`sdk`/`ratio`)와 폴백 `reason`을 확인한다.
+
+```http
+POST http://127.0.0.1:4176/mock/trigger
+Content-Type: application/json
+
+{"event":"ab","ratio":{"a":50,"b":50},"flag":"AB.FEAT-99999.1"}
+```
+
+- `flag`는 `ab`에서만 허용되고 `AB.`로 시작해야 한다. SDK가 꺼져 있거나 평가할 수 없으면 같은 `ratio`로 폴백하므로 A/B 대수는 같다(50/50 → A 5, B 4).
+- 정책을 켠 직후에도 평가되도록, Flag가 아직 안 보이면 `IVI_UNLEASH_FLAG_WAIT_MS`(기본 2500ms)까지 기다린 뒤에 폴백한다.
+- 테스트: `npm.cmd run test:unleash`(SDK 평가기와 dispatcher A/B).
+
 ## 빌드
 
 ```powershell
