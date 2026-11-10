@@ -177,6 +177,22 @@ async function forwardToInstance(instance, event, extra = undefined) {
   }
 }
 
+// RC카가 SSE로 보낸 이벤트를 dispatcher의 공개 명령으로 바꾼다.
+// notification은 kill로 바꾸고, 이벤트별로 허용된 추가 필드만 넘긴다(나머지는 버린다). 값의 형식 검증은 parseTriggerBody가 한다.
+const RC_EXTRA_FIELDS = Object.freeze({
+  notification: ["featureId", "featureName"],
+  deactivate: ["policyName"],
+  feature: ["featureId", "enabled"],
+});
+export function rcEventBody(payload) {
+  const event = payload?.event === "notification" ? "kill" : payload?.event;
+  const body = { event };
+  for (const field of RC_EXTRA_FIELDS[payload?.event] ?? []) {
+    if (payload[field] !== undefined && payload[field] !== null) body[field] = payload[field];
+  }
+  return body;
+}
+
 function parseTriggerBody(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new HttpError(400, "INVALID_REQUEST", "Body must be a JSON object");
@@ -708,8 +724,8 @@ export function createDispatcher({
       await close();
       throw error;
     }
-    if (rcUrl && rcUrl !== "off") runtime.rcLink = subscribeRcEvents({ url: rcUrl, onEvent: ({ event }) => {
-      void executeTrigger({ entry: "rc", body: { event: event === "notification" ? "kill" : event }, topology, unleash: evaluator, runtime })
+    if (rcUrl && rcUrl !== "off") runtime.rcLink = subscribeRcEvents({ url: rcUrl, onEvent: (payload) => {
+      void executeTrigger({ entry: "rc", body: rcEventBody(payload), topology, unleash: evaluator, runtime })
         .then(result => { if (!result.payload.ok) console.error("[RC LINK] delivery failed: " + result.payload.error); })
         .catch(error => console.error("[RC LINK] " + error.message));
     } });

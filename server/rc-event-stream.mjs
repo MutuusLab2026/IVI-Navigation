@@ -2,6 +2,7 @@ import http from "node:http";
 import https from "node:https";
 
 // Server-to-server subscription: no inbound PC port or PC IP registration.
+const RC_IVI_EVENTS = new Set(["offer", "notification", "deactivate", "feature"]);
 export function subscribeRcEvents({ url, onEvent, retryMs = 2000 }) {
   const status = { url, connected: false, lastEvent: null, error: null };
   let stopped = false;
@@ -51,7 +52,9 @@ export function subscribeRcEvents({ url, onEvent, retryMs = 2000 }) {
           if (!/^event: ivi$/m.test(frame)) continue;
           try {
             const payload = JSON.parse(frame.split("\n").filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n"));
-            if (!["offer", "notification"].includes(payload.event)) continue;
+            // offer·notification: LED 연출이 끝난 뒤의 알림. deactivate·feature: LED 없이 즉시 중계되는 기능제어 이벤트.
+            // 추가 필드(featureId, featureName, policyName, enabled)는 그대로 넘기고 형식 검증은 dispatcher가 한다.
+            if (!RC_IVI_EVENTS.has(payload.event)) continue;
             status.lastEvent = payload;
             onEvent(payload);
           } catch (error) {
