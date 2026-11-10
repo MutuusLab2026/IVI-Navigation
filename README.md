@@ -304,6 +304,33 @@ Web과 수동 트리거 모두 4176의 `/mock/trigger`를 사용합니다. 별�
 
 `RUN.cmd`로 서버를 준비하고 브라우저는 사용자가 직접 엽니다. 처음에는 p1만 표시하고 A/B 준비·시작 요청에 따라 9화면 3×3으로 전환합니다. p1과 9화면은 동시에 표시하지 않습니다. 기존 A/B `?wall=1` 렌더링과 30fps는 유지합니다. reset은 p1 초기 화면으로 복귀합니다.
 
+## 기능별 제어 (시나리오 1, Unleash 없음)
+
+기능제어 화면(p1)의 Feature 3개는 Operation Web이 정한 값을 `feature` 이벤트에 실어 보내서 켜고 끈다. Unleash를 쓰지 않으며 값의 정본은 웹이 보낸 마지막 명령이다(기본 ON).
+Unleash는 A/B Test(시나리오 2)에만 쓴다.
+
+| Feature | 끄면 IVI에서 일어나는 일 |
+| --- | --- |
+| `FEAT-00022` 전방 안전거리 3단계 | 전방 안전거리 경고 카드·단계 색상이 나오지 않는다 |
+| `FEAT-00023` 급가속 억제 | 화면에는 영향이 없다(상태만 기록) |
+| `FEAT-00024` IC·JC 경로 사전 안내 | 친절한 IC·JC 사전 안내가 나오지 않는다(일반 경로 안내는 유지) |
+
+```http
+POST http://127.0.0.1:4176/mock/trigger
+Content-Type: application/json
+
+{"event":"feature","featureId":"FEAT-00022","enabled":false}
+```
+
+- `featureId`와 `enabled`는 `feature` 이벤트에서만 허용한다. 대상은 p1 하나이며 화면 상태와 무관하게 받는다. 알 수 없는 `featureId`나 boolean이 아닌 값은 400이다.
+- 응답은 기존 필드에 `featureId`, `enabled`, `applied`, `source`(`push`)를 더한다. `/health`의 `capabilities`에 `feature-flag`, `kill-feature`가 있고 `features`에 현재 값과 `source`(`default`/`push`)가 있다.
+- dispatcher는 웹이 마지막으로 보낸 값을 기억한다. p1이 다시 시작되어 모든 Feature가 ON으로 돌아오거나 p1이 잠시 응답하지 않아 명령이 실패해도, p1이 돌아오면 그 값으로 맞춘다(약 1초 간격 확인).
+- `reset`(데모 초기화)을 받으면 모든 Feature가 기본값 ON으로 돌아가고 p1에도 바로 반영된다.
+- 정책 단위의 켜기·끄기는 기존 `offer`/`deactivate`다. `deactivate`는 그 시점에 켜져 있던 기능만 해제 안내에 보여 준다.
+- `kill`에는 `featureId`(`FEAT-NNNNN`)와 `featureName`(60자 이하)을 선택으로 실을 수 있고, p1 카드가 그 기능 이름으로 안내한다. 이름이 없으면 기존 문구를 쓴다. Kill Switch 적용 뒤 정상 주행 중에도 `kill`을 한 번 더 받는다(두 번째 Kill Switch).
+- 사용자 직접 끄기: 체험권 "적용되었습니다" 카드에서 안전 기능(FEAT-00022, FEAT-00023)은 잠겨 있고 FEAT-00024만 끌 수 있다. 우선순위는 Kill Switch·Safe Default > 운영자 정책 > 사용자 설정이며, 운영자가 꺼 둔 기능은 사용자가 켤 수 없다. IVI 안에서만 동작하며 웹과 동기화하지 않는다(`POST /mock/action/user-feature`).
+- 테스트: `npm.cmd run test:features`.
+
 ## 빌드
 
 ```powershell

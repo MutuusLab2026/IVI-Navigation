@@ -29,6 +29,7 @@ Web이 없거나 연결되지 않아도 수동 트리거를 바로 사용할 수
 | ab-prepare | 전체 초기화 후 9화면 초기 상태 표시. 주행 없음 | 전체 초기화·9화면 표시 | Web |
 | ab | 전체 초기화 후 요청 비율로 9대 배정·주행 | 4201~4209 | Web·수동 공통 |
 | deactivate | 활성화된 체험권의 정책 해제 안내. active에서만 허용 | 4200 | Web |
+| feature | Feature 하나 켜기·끄기(featureId, enabled). 화면 상태와 무관 | 4200 | Web |
 | reset | 전체 초기화·출발 예약 취소·p1 초기 화면 표시 | 실행 중인 10개 화면 | Web·수동 공통 |
 
 ab Body: {"event":"ab","ratio":{"a":60,"b":40}}. 각 비율은 0~100, 합은 100이어야 한다. A 대수는 round(9 × A / 100), B는 나머지다. 50:50→5:4, 60:40→5:4, 70:30→6:3. 지정 instance·variant는 외부 명령에서 받지 않는다.
@@ -51,6 +52,8 @@ Web 연동 여부와 관계없이 먼저 RUN.cmd 하나만 실행한다.
 | Web A/B 등록 성공 | {"event":"ab-prepare"} | 초기화 후 9화면 표시 |
 | Web A/B 정책 활성화 | {"event":"ab","ratio":{"a":...,"b":...}} | 9대 배정·주행 |
 | Web 일반 정책 Flag ON·Kill 요청 | offer·kill. RC 연결 시 완료 SSE 사용 | 4200 |
+| Web Feature별 켜기·끄기 | {"event":"feature","featureId":"FEAT-00022","enabled":false} | 4176 → 4200 |
+| Web Kill Switch 요청 | {"event":"kill","featureId":"FEAT-00022","featureName":"…"} (두 필드는 선택) | 4176 → 4200 |
 | POST :4176/mock/trigger | Web·수동 공통 외부 이벤트 | Dispatcher가 대상 결정 |
 | /mock/action/* | 별도 event Body 없음 | 해당 화면 내부 UI 동작 |
 
