@@ -181,6 +181,55 @@ export function TrialAppliedArtwork({ exiting = false, features, userDisabled = 
   );
 }
 
+// 정차 중 정책 해제 안내(서버 상태 `deactivated`): 적용 완료 카드(TrialAppliedArtwork)와 같은 모양의 큰 가운데 카드.
+// 위쪽 원형 아이콘(여기서는 전원이 꺼진 회색 원), 가운데 제목과 한 줄 설명, 해제된 기능 줄(적용 완료 카드와 같은 줄 모양, 이 창에서는 조작하지 않으므로 스위치 없음),
+// 아래 가운데 `확인`. 패널은 배경 그림을 쓰지 않고 같은 크기·색으로 직접 그린다(제목·아이콘이 달라서 배경 그림의 글자와 겹치지 않게).
+// 위치와 줄 간격은 적용 완료 카드와 같고(appliedRowTop), `확인`의 터치 영역도 같다(App이 `.activation-confirm`을 둔다).
+export const POLICY_OFF_COPY = {
+  title: "Beginner Care Pass가 해제되었어요",
+  body: "이번 주행부터 아래 기능이 적용되지 않아요.",
+  confirm: "확인",
+};
+
+export function PolicyOffArtwork({ exiting = false, features }: FeatureArtworkProps) {
+  const { title, body, confirm } = POLICY_OFF_COPY;
+  return (
+    <svg
+      className={`${dialogClassName(exiting)} supplied-artwork-stage`}
+      viewBox="0 0 1920 1080"
+      role="img"
+      aria-label={`${title}. ${body} ${features.map((feature) => feature.title).join(", ")}`}
+    >
+      <defs>
+        <filter id="policy-off-shadow" x="420" y="60" width="1080" height="970" filterUnits="userSpaceOnUse">
+          <feDropShadow dx="0" dy="4" stdDeviation="6" floodColor="#000000" floodOpacity="0.45" />
+        </filter>
+      </defs>
+      <g className="supplied-banner-typography">
+        <rect x="440" y="80" width="1040" height="930" rx="16" fill="#1F2123" stroke="#1A202C" filter="url(#policy-off-shadow)" />
+        <g transform="translate(960 208)" aria-hidden="true">
+          <circle r="38.5" fill="#55595E" />
+          <path d="M-11 -11 A16 16 0 1 0 11 -11" fill="none" stroke="#FFFFFF" strokeWidth="5" strokeLinecap="round" />
+          <path d="M0 -22 V-3" fill="none" stroke="#FFFFFF" strokeWidth="5" strokeLinecap="round" />
+        </g>
+        <text className="supplied-banner-title" x="960" y="315" textAnchor="middle">{title}</text>
+        <text className="supplied-banner-body" x="960" y="375" textAnchor="middle">{body}</text>
+        {features.map((feature, index) => {
+          const top = appliedRowTop(features.length, index);
+          return (
+            <g key={feature.id}>
+              <rect x={APPLIED_ROW.x} y={top} width={APPLIED_ROW.width} height={APPLIED_ROW.height} rx="12" fill="#303031" />
+              <text className="supplied-banner-feature-title" x="640" y={top + 50}>{feature.title}</text>
+              <text className="supplied-banner-feature-detail" x="640" y={top + 100}>{feature.detail}</text>
+            </g>
+          );
+        })}
+        <text className="supplied-banner-action" x="960" y="970" textAnchor="middle">{confirm}</text>
+      </g>
+    </svg>
+  );
+}
+
 export function TrialActiveArtwork({ exiting = false, featureCount }: AnimatedArtworkProps & { featureCount: number }) {
   const animationClass = exiting ? "trial-active-layer--exit" : "trial-active-layer--enter";
   return (

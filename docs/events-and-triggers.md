@@ -28,7 +28,7 @@ Web이 없거나 연결되지 않아도 수동 트리거를 바로 사용할 수
 | kill | 기능 이상 정차 요청부터 기존 Kill 흐름 시작 | 4200 | Web·수동 공통 |
 | ab-prepare | 전체 초기화 후 9화면 초기 상태 표시. 주행 없음 | 전체 초기화·9화면 표시 | Web |
 | ab | 전체 초기화 후 요청 비율로 9대 배정·주행. 선택 필드 flag(AB.…)가 있으면 Unleash SDK가 Variant를 평가하고 못 하면 같은 비율로 폴백 | 4201~4209 | Web·수동 공통 |
-| deactivate | 정책 끄기. 상태별로 다르게 받는다(아래 "정책 끄기"). active: 해제 배너, 주행 전 카드(offer·적용 중·확인): 닫고 기본 화면, 주행 중: 주행·기능은 그대로 두고 "이번 주행까지만 적용" 안내 배너 | 4200 | Web |
+| deactivate | 정책 끄기. 상태별로 다르게 받는다(아래 "정책 끄기"). active: 해제 배너, 주행 전 카드(offer·적용 중·확인): 닫고 기본 화면, 주행 중: 주행·기능은 그대로 두고 "이번 주행까지만 적용" 안내를 몇 초만 띄움 | 4200 | Web |
 | feature | Feature 하나 켜기·끄기(featureId, enabled). 화면 상태와 무관 | 4200 | Web |
 | reset | 전체 초기화·출발 예약 취소·p1 초기 화면 표시 | 실행 중인 10개 화면 | Web·수동 공통 |
 
@@ -133,20 +133,21 @@ dispatcher는 RC의 SSE(`IVI_RC_EVENTS_URL`, 기본 `http://192.168.219.100:8080
 
 | p1 상태 | 동작 |
 | --- | --- |
-| `active`(체험권 적용 중 카드) | 해제 배너(`deactivated`). "확인"을 누르면 기본 화면. 배너에는 그 시점에 켜져 있던 기능만 보인다 |
+| `active`(체험권 적용 중 카드, 활성화 직후 5초 정차) | 해제 안내(`deactivated`): 적용 완료 카드와 같은 모양의 가운데 큰 카드(위쪽 원형 전원 아이콘, 제목 `Beginner Care Pass가 해제되었어요`, `이번 주행부터 아래 기능이 적용되지 않아요.`, 그 시점에 켜져 있던 기능 줄(조작하지 않는 창이라 스위치 없음), 아래 가운데 `확인`)를 보인다. `확인`을 누르거나 `reset`이 와야 닫히고 기본 화면으로 돌아간다(`app/SuppliedScenarioArtwork.tsx`의 `PolicyOffArtwork`) |
 | `offer`, `activation-applying`, `activation-confirmed`(주행 전 카드) | 카드를 닫고 기본 화면(`default`)으로. 진행 중이던 적용·자동 출발 예약과 사용자가 끈 기능 선택도 지운다 |
 | `driving`, `following-distance-alert`, `icjc-approach`, `safe-default-driving`(주행 중) | 주행과 기능은 그대로 두고 안내 배너를 띄운다. 서버 SSE `policy-end`(`{"show": true}`)와 `/health`의 `policyEnd: {pending, acknowledged}`로 알린다 |
 | `destination-overview`, `safe-default`, `driving-report`(이미 정차) | 받기만 하고 바꾸지 않는다(`ignored: true`) |
 | 그 밖(Kill 흐름 중 등) | 409 |
 
-주행 중 안내 배너:
+주행 중 안내(`app/PolicyEndNotice.tsx`):
 
-- 문구: 제목 `Beginner Care Pass가 해제되었습니다`, 본문 `정책이 비활성화되어 이번 주행까지만 기능이 적용됩니다.`, 마지막 줄 `다음 정차 이후부터는 기능이 적용되지 않습니다.`, `확인`.
-- "확인"(`POST /mock/action/policy-end-confirm`)은 배너만 닫는다. 주행·기능은 그대로이고, 확인할 안내가 없으면 409다.
-- 안내가 떠 있는 동안 정책이 다시 켜져 `offer`가 오면(주행 중에는 원래 409) 안내를 거두고 그대로 진행한다(`policyEnd: "withdrawn"`). 확인한 뒤에 다시 켜져도 종료 예정 표시를 거둔다. 안내가 없을 때의 `offer`는 지금까지처럼 409다.
+- 문구(해요체): 제목 `Beginner Care Pass가 해제되었어요`, 본문 `이번 주행까지는 기능이 그대로 적용돼요.` / `다음 정차 이후부터는 적용되지 않아요.`
+- 모양(주행 중 안내): Kill 카드와 같은 모양(어두운 카드 `#1f2123`, 얇은 테두리 `#444746`, 둥근 모서리, 왼쪽 위의 전원 방패 아이콘(Kill 카드와 같은 계열, 회색, 그 아래는 비워 둠), 부드러운 나타남)에 글자를 크게(제목 46px, 본문 36px, 제목과 본문이 같은 왼쪽 선) 한 카드를 화면 위쪽 오른쪽 끝에 붙여 길 안내 카드·도로·아래쪽 카드를 가리지 않는다. 터치 대상이 아니고 확인 버튼이 없다(2026-11-11). 정차 중 안내는 위 표처럼 적용 완료 카드와 같은 큰 카드다.
+- 서버가 `IVI_POLICY_END_NOTICE_MS`(기본 10000) 뒤에 안내를 거둔다(`policy-end` `show:false`). 주행·기능은 그대로이고, 종료 예정 표시(`/health`의 `policyEnd.pending`)는 정차할 때까지 남아 있다. 같은 정책 끄기가 또 와도 안내를 다시 띄우지 않는다. `POST /mock/action/policy-end-confirm`은 남아 있어(수동 시험용) 안내를 바로 거둘 수 있고, 거둘 안내가 없으면 409다.
+- 안내가 떠 있는 동안이나 거둔 뒤에 정책이 다시 켜져 `offer`가 오면(주행 중에는 원래 409) 안내와 종료 예정 표시를 거두고 그대로 진행한다(`policyEnd: "withdrawn"`). 종료 예정 표시가 없을 때의 `offer`는 지금까지처럼 409다.
 - 정차해 기본 화면·목적지·리포트 등 주행이 끝나는 상태로 가거나 `reset`이 오면 안내와 종료 예정 표시가 사라진다. Kill 흐름에 들어가도 표시는 유지된다.
 - 새로 연결한 화면(SSE)도 현재 안내 상태를 받는다.
-- 테스트: `test/policy-end.test.mjs`(11개), `npm.cmd run test:features`에 포함.
+- 테스트: `test/policy-end.test.mjs`(12개)와 `test/policy-end-auto.test.mjs`(주행 중 안내가 저절로 거두어지는 것), `npm.cmd run test:features`에 포함.
 
 ## A/B 시작·종료: Unleash를 따르는 방식 (2026-11-11)
 

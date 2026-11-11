@@ -119,9 +119,13 @@ const policyEndKeepStates = new Set([...drivingStates, "kill-applying", "kill-ap
 const policyOffStopStates = new Set(["destination-overview", "safe-default", "driving-report"]);
 const clients = new Set();
 let currentState = "default";
-// 주행 중 정책이 꺼졌다: 이번 주행까지만 적용되고 다음 정차 이후부터는 적용되지 않는다. 안내는 "확인"까지 보인다.
+// 주행 중 정책이 꺼졌다: 이번 주행까지만 적용되고 다음 정차 이후부터는 적용되지 않는다. 안내는 몇 초 동안만 보인다.
 let policyEndPending = false;
 let policyEndAcknowledged = false;
+// 안내는 확인 버튼 없이 몇 초 뒤 서버가 거둔다(기본 10초). 거둔 뒤에도 종료 예정 표시(pending)는 정차할 때까지 남는다.
+const policyEndNoticeMs = Number.parseInt(process.env.IVI_POLICY_END_NOTICE_MS ?? "", 10);
+const POLICY_END_NOTICE_MS = Number.isInteger(policyEndNoticeMs) && policyEndNoticeMs > 0 ? policyEndNoticeMs : 10000;
+let policyEndTimer;
 let transientExitTimer;
 let transientDismissTimer;
 let activationAppliedTimer;
@@ -398,6 +402,15 @@ function policyEndMessage() {
 function setPolicyEnd(pending, acknowledged = false) {
   policyEndPending = pending;
   policyEndAcknowledged = acknowledged;
+  clearTimeout(policyEndTimer);
+  policyEndTimer = undefined;
+  if (pending && !acknowledged) {
+    policyEndTimer = setTimeout(() => {
+      policyEndTimer = undefined;
+      if (policyEndPending && !policyEndAcknowledged) setPolicyEnd(true, true);
+    }, POLICY_END_NOTICE_MS);
+    policyEndTimer.unref?.();
+  }
   for (const client of clients) client.write(policyEndMessage());
 }
 

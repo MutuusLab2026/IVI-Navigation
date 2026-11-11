@@ -21,7 +21,7 @@ import DecorativeTouchLayer, {
 import FollowingDistanceDanger, { type Stage as FollowingStage } from "./FollowingDistanceDanger";
 import GoogleMapLayer from "./GoogleMapLayer";
 import KillFlowCard, { type KillFlowStage } from "./KillFlowCard";
-import PolicyDeactivatedBanner, { POLICY_END_COPY, policyDeactivatedActionRect } from "./PolicyDeactivatedBanner";
+import PolicyEndNotice from "./PolicyEndNotice";
 import {
   ICJC_DONE_HOLD_MS,
   IcJcDoneCardA,
@@ -36,6 +36,7 @@ import NavigationGuidance from "./NavigationGuidance";
 import SafeDefaultNotification from "./SafeDefaultNotification";
 import SystemClock from "./SystemClock";
 import {
+  PolicyOffArtwork,
   TrialActiveArtwork,
   TrialAppliedArtwork,
   TrialApplyingArtwork,
@@ -97,8 +98,8 @@ const interactionExitDurationMs: Partial<Record<ScenarioState, number>> = {
   "activation-applying": 180,
   "activation-confirmed": 180,
   active: 180,
-  // Policy notice "확인": the Kill card exit (warning-hun-exit) before default.
-  deactivated: scenarioTiming.hunExitMs,
+  // 정차 중 정책 해제 안내 `확인`: 적용 완료 카드와 같은 닫힘(180ms) 뒤 기본 화면으로.
+  deactivated: 180,
   "driving-report": 200,
 };
 
@@ -172,13 +173,11 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
   // so it can be switched back on).
   const operatorCareFeatures = careFeaturesOn(operatorFeatures);
   const deactivatedCareFeatures = careFeaturesOf(deactivatedFeatures);
-  const deactivatedActionRect = policyDeactivatedActionRect(deactivatedCareFeatures.length);
   const followingDistanceEnabled = features["FEAT-00022"];
   const icjcEnabled = features["FEAT-00024"];
   const [scenario, setScenario] = useState<ScenarioState>("default");
   // 주행 중 정책이 꺼졌다는 안내(서버 `policy-end`). 주행·기능은 그대로 두고 "확인"까지 배너만 보인다.
   const [policyEndVisible, setPolicyEndVisible] = useState(false);
-  const policyEndActionRect = policyDeactivatedActionRect(0);
   const [navigationGuidance, setNavigationGuidance] =
     useState<NavigationGuidanceData>(guidancePreview);
   const [drivingReport, setDrivingReport] =
@@ -887,52 +886,31 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
           />
         )}
 
-        {/* Policy deactivation notice: stays until "확인" (or reset); "확인"
-            closes it with the Kill card exit and goes back to default. */}
+        {/* 정차 중 정책 해제 안내(적용 중 카드가 떠 있던 5초 정차): 적용 완료 카드와 같은 모양의 가운데 큰 카드. `확인`을 눌러야
+            (또는 reset이 와야) 닫히며 기본 화면으로 돌아간다. */}
         {scenario === "deactivated" && (
           <>
-            <PolicyDeactivatedBanner
-              features={deactivatedCareFeatures.map((feature) => feature.title)}
+            <div
+              className={`dialog-scrim ${interactionExitScenario === "deactivated" ? "dialog-scrim--exit" : "dialog-scrim--enter"}`}
+              aria-hidden="true"
+            />
+            <PolicyOffArtwork
               exiting={interactionExitScenario === "deactivated"}
+              features={deactivatedCareFeatures}
             />
             <TouchTarget
-              className="policy-off-confirm"
-              label="정책 비활성화 안내 확인"
+              className="activation-confirm"
+              label="Beginner Care Pass 해제 안내 확인"
               disabled={touchPending}
-              style={{
-                left: `${(deactivatedActionRect.x / 1920) * 100}%`,
-                top: `${(deactivatedActionRect.y / 1080) * 100}%`,
-                width: `${(deactivatedActionRect.width / 1920) * 100}%`,
-                height: `${(deactivatedActionRect.height / 1080) * 100}%`,
-              }}
-              onActivate={() =>
-                void postTouchAction("/mock/action/deactivated-confirm", "deactivated")
-              }
+              onActivate={() => void postTouchAction("/mock/action/deactivated-confirm", "deactivated")}
             />
           </>
         )}
 
-        {/* 주행 중 정책이 꺼졌다는 안내: 주행과 기능은 그대로 두고 "확인"을 누를 때까지 보인다.
-            정책이 다시 켜지면 서버가 거두고(`policy-end` show=false), 정차해 기본 화면 등으로 가면 사라진다. */}
+        {/* 주행 중 정책이 꺼졌다는 안내: 주행과 기능은 그대로 두고, 위쪽 오른쪽에 몇 초만 보인다(확인 버튼 없음).
+            서버가 몇 초 뒤 거두고(`policy-end` show=false), 정책이 다시 켜지거나 정차해 기본 화면 등으로 가도 사라진다. */}
         {policyEndVisible && (scenario === "driving" || scenario === "following-distance-alert" || scenario === "icjc-approach" || scenario === "safe-default-driving") && (
-          <>
-            <PolicyDeactivatedBanner features={[]} copy={POLICY_END_COPY} />
-            <TouchTarget
-              className="policy-off-confirm"
-              label="정책 비활성화 안내 확인"
-              style={{
-                left: `${(policyEndActionRect.x / 1920) * 100}%`,
-                top: `${(policyEndActionRect.y / 1080) * 100}%`,
-                width: `${(policyEndActionRect.width / 1920) * 100}%`,
-                height: `${(policyEndActionRect.height / 1080) * 100}%`,
-              }}
-              onActivate={() => {
-                void fetch("/mock/action/policy-end-confirm", { method: "POST" }).catch((error: unknown) => {
-                  console.error("[IVI MOCK] Policy end confirm failed.", error);
-                });
-              }}
-            />
-          </>
+          <PolicyEndNotice />
         )}
 
         {scenario === "safe-default" && (

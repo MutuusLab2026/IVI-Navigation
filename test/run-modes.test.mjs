@@ -10,6 +10,9 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { createDispatcher } from "../server/trigger-dispatcher.mjs";
 import { loadTopology } from "../server/topology.mjs";
+
+// 이 시험은 Unleash 서버 상태와 상관없이 돌아야 한다. 이 PC의 .env.local이 SDK 모드(server)여도 SDK를 쓰지 않는다(A/B의 Unleash 연동은 test:unleash가 본다).
+process.env.IVI_UNLEASH_MODE = "off";
 import { parseCommand } from "../scripts/direct-trigger.mjs";
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 async function request(url, body) {

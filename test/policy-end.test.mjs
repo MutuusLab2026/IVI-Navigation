@@ -88,7 +88,8 @@ before(async () => {
   port = await freePort();
   child = spawn(process.execPath, [serverFile], {
     cwd: rootDir,
-    env: { ...process.env, IVI_INSTANCE: "p1", IVI_MOCK_HOST: "127.0.0.1", IVI_MOCK_PORT: String(port) },
+    // 안내가 몇 초 뒤 저절로 거두어지는 것은 policy-end-auto.test.mjs가 본다. 여기서는 그 타이머가 상태 확인을 방해하지 않게 길게 둔다.
+    env: { ...process.env, IVI_INSTANCE: "p1", IVI_MOCK_HOST: "127.0.0.1", IVI_MOCK_PORT: String(port), IVI_POLICY_END_NOTICE_MS: "600000" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout.on("data", (chunk) => { logs += chunk.toString(); });
