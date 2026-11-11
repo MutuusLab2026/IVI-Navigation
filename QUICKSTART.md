@@ -28,3 +28,14 @@ kill은 p1 주행 중에 보냅니다. offer 뒤 수락·활성화 확인은 화
 기존 서버가 실행 중이면 해당 RUN 창에서 Ctrl+C로 종료한 뒤 RUN.cmd를 다시 실행해야 수정된 코드가 반영됩니다. `RUN-TEST.cmd`와 모드별 차단은 제거했습니다.
 
 [이벤트·트리거와 시연 경로](docs/events-and-triggers.md)
+
+## Unleash SDK로 A/B 배정 (선택)
+
+시나리오 2(A/B)만 Unleash SDK로 평가할 수 있다. 켜는 법은 `README.md`의 "Unleash SDK로 A/B 배정"과 `UNLEASH-SDK.md`를 본다.
+
+```powershell
+npm.cmd run test:unleash
+curl.exe http://127.0.0.1:4176/health
+```
+
+`/health`의 `capabilities`에 `ab-flag`가 있고 `unleash.ready`가 `true`이면 준비된 것이다. 기능제어(시나리오 1)는 Unleash를 쓰지 않는다.

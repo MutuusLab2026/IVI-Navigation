@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import App from "./App";
+import { FeatureFlagProvider } from "./featureFlags";
 import { preloadDriveMap } from "./Drive3DLayer";
 
 type RuntimeConfig = {
@@ -80,5 +81,9 @@ export default function Root() {
     );
   }
 
-  return <App view={runtime.config.view} instance={runtime.config.instance} />;
+  return (
+    <FeatureFlagProvider>
+      <App view={runtime.config.view} instance={runtime.config.instance} />
+    </FeatureFlagProvider>
+  );
 }

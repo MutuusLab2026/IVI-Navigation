@@ -13,6 +13,7 @@ import icjcPreview from "../config/icjc-preview.json";
 import scenarioTiming from "../config/scenario-timing.json";
 import drive3dConfig from "../config/drive-3d.json";
 import Drive3DLayer, { type BeginnerCareRefs, type Drive3DStatus } from "./Drive3DLayer";
+import { careFeaturesOf, careFeaturesOn, useFeatureFlags } from "./featureFlags";
 import DrivingReport, { type DrivingReportData } from "./DrivingReport";
 import DecorativeTouchLayer, {
   type DecorativeTouchVariant,
@@ -20,7 +21,7 @@ import DecorativeTouchLayer, {
 import FollowingDistanceDanger, { type Stage as FollowingStage } from "./FollowingDistanceDanger";
 import GoogleMapLayer from "./GoogleMapLayer";
 import KillFlowCard, { type KillFlowStage } from "./KillFlowCard";
-import PolicyDeactivatedBanner, { POLICY_DEACTIVATED_ACTION_RECT } from "./PolicyDeactivatedBanner";
+import PolicyDeactivatedBanner, { POLICY_END_COPY, policyDeactivatedActionRect } from "./PolicyDeactivatedBanner";
 import {
   ICJC_DONE_HOLD_MS,
   IcJcDoneCardA,
@@ -39,6 +40,9 @@ import {
   TrialAppliedArtwork,
   TrialApplyingArtwork,
   TrialOfferArtwork,
+  APPLIED_ROW,
+  APPLIED_SWITCH,
+  appliedRowTop,
 } from "./SuppliedScenarioArtwork";
 import TouchTarget from "./TouchTarget";
 
@@ -159,7 +163,22 @@ type AppProps = {
 };
 
 export default function App({ view = "3d", instance = "" }: AppProps) {
+  const { features, operatorFeatures, userDisabled, applyUserDisabled, applyFeatures, deactivatedFeatures, applyDeactivatedFeatures } = useFeatureFlags();
+  // Cards list only the Beginner Care features that are ON (offer, applied,
+  // active); the deactivation notice lists the ones that were ON when the
+  // policy was turned off.
+  const careFeatures = careFeaturesOn(features);
+  // The applied card lists everything the operator turned ON (also what the user switched off,
+  // so it can be switched back on).
+  const operatorCareFeatures = careFeaturesOn(operatorFeatures);
+  const deactivatedCareFeatures = careFeaturesOf(deactivatedFeatures);
+  const deactivatedActionRect = policyDeactivatedActionRect(deactivatedCareFeatures.length);
+  const followingDistanceEnabled = features["FEAT-00022"];
+  const icjcEnabled = features["FEAT-00024"];
   const [scenario, setScenario] = useState<ScenarioState>("default");
+  // 주행 중 정책이 꺼졌다는 안내(서버 `policy-end`). 주행·기능은 그대로 두고 "확인"까지 배너만 보인다.
+  const [policyEndVisible, setPolicyEndVisible] = useState(false);
+  const policyEndActionRect = policyDeactivatedActionRect(0);
   const [navigationGuidance, setNavigationGuidance] =
     useState<NavigationGuidanceData>(guidancePreview);
   const [drivingReport, setDrivingReport] =
@@ -191,6 +210,8 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
   const [fdStage, setFdStage] = useState<FollowingStage | null>(null);
   const [fdTone, setFdTone] = useState<"caution" | "danger">("caution");
   const [fdFlash, setFdFlash] = useState(0);
+  // Distance (m) to the lead car reported by the 3D view; the card shows it so card and lane colour agree.
+  const [followingGap, setFollowingGap] = useState<number | null>(null);
   const fdStageRef = useRef<FollowingStage | null>(null);
   const fdFxRef = useRef<HTMLDivElement>(null);
   const fdCardGlowRef = useRef<HTMLDivElement>(null);
@@ -213,6 +234,14 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       setFdFlash((count) => count + 1);
     }
   }, []);
+  // Turning the following-distance feature off drops the current card stage so
+  // the B cue, road colour and card glow return to the normal drive at once.
+  useEffect(() => {
+    if (followingDistanceEnabled) return;
+    fdStageRef.current = null;
+    setFdStage(null);
+    setFdTone("caution");
+  }, [followingDistanceEnabled]);
   const handlePlaybackStop = useCallback(
     ({
       durationSeconds,
@@ -259,6 +288,21 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
     });
   }, []);
 
+  // User turns a non-safety feature on/off on the applied card. The server answers with the new
+  // list through the `user-features` event; a rejected request (409) changes nothing.
+  const postUserFeature = useCallback(async (featureId: string, enabled: boolean) => {
+    try {
+      const response = await fetch("/mock/action/user-feature", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ featureId, enabled }),
+      });
+      if (!response.ok && response.status !== 409) throw new Error(`HTTP ${response.status}`);
+    } catch (error: unknown) {
+      console.error("[IVI MOCK] User feature action failed.", error);
+    }
+  }, []);
+
   const handleIcjcApproach = useCallback(() => {
     void fetch("/mock/action/icjc-progress", { method: "POST" }).then(
       (response) => {
@@ -290,18 +334,54 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
         setCurrentView(event.data);
       }
     };
+    const updateFeatures = (event: MessageEvent<string>) => {
+      try {
+        applyFeatures(JSON.parse(event.data) as unknown);
+      } catch {
+        // Keep the last known flags when the payload is not JSON.
+      }
+    };
     events.addEventListener("scenario", updateScenario as EventListener);
     events.addEventListener("transient-exit", startTransientExit as EventListener);
     events.addEventListener("view", updateView as EventListener);
+    events.addEventListener("features", updateFeatures as EventListener);
+    const updatePolicyFeatures = (event: MessageEvent<string>) => {
+      try {
+        applyDeactivatedFeatures(JSON.parse(event.data) as unknown);
+      } catch {
+        // Keep the last known list when the payload is not JSON.
+      }
+    };
+    events.addEventListener("policy-features", updatePolicyFeatures as EventListener);
+    const updateUserFeatures = (event: MessageEvent<string>) => {
+      try {
+        applyUserDisabled(JSON.parse(event.data) as unknown);
+      } catch {
+        // Keep the last known list when the payload is not JSON.
+      }
+    };
+    events.addEventListener("user-features", updateUserFeatures as EventListener);
+    const updatePolicyEnd = (event: MessageEvent<string>) => {
+      try {
+        setPolicyEndVisible((JSON.parse(event.data) as { show?: unknown }).show === true);
+      } catch {
+        setPolicyEndVisible(false);
+      }
+    };
+    events.addEventListener("policy-end", updatePolicyEnd as EventListener);
     return () => {
       // The server's `policy-name` event (policy Operation Web turned off) is
       // not shown: the notice title always names Beginner Care Pass.
       events.removeEventListener("scenario", updateScenario as EventListener);
       events.removeEventListener("transient-exit", startTransientExit as EventListener);
       events.removeEventListener("view", updateView as EventListener);
+      events.removeEventListener("features", updateFeatures as EventListener);
+      events.removeEventListener("policy-features", updatePolicyFeatures as EventListener);
+      events.removeEventListener("user-features", updateUserFeatures as EventListener);
+      events.removeEventListener("policy-end", updatePolicyEnd as EventListener);
       events.close();
     };
-  }, []);
+  }, [applyFeatures, applyDeactivatedFeatures, applyUserDisabled]);
 
   const postTouchAction = async (
     path: string,
@@ -355,11 +435,11 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
     scenario === "following-distance-alert" ||
     scenario === "feature-problem-notification" ||
     isKillFlowAfterStop;
-  const icjc = useIcJcStage(scenario === "icjc-approach", icjcPreview, navigationGuidance.icjcRemainingMeters);
+  const icjc = useIcJcStage(icjcEnabled && scenario === "icjc-approach", icjcPreview, navigationGuidance.icjcRemainingMeters);
   // Blue IC/JC banner while approaching and entering; once passed, the normal
   // banner (next road) is shown again.
-  const showIcJcBanner = scenario === "icjc-approach" && icjc.stage !== "complete";
-  const icjcComplete = scenario === "icjc-approach" && icjc.stage === "complete";
+  const showIcJcBanner = icjcEnabled && scenario === "icjc-approach" && icjc.stage !== "complete";
+  const icjcComplete = icjcEnabled && scenario === "icjc-approach" && icjc.stage === "complete";
   // Once the IC/JC guidance is complete the IC counts as passed for the rest of
   // the drive: the banner moves on to the next guidance point instead of the
   // IC it has just confirmed ("170 m 판교IC"). All screens (A/B/p1).
@@ -385,11 +465,11 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       window.clearTimeout(endTimer);
     };
   }, [icjcComplete]);
-  const showIcjcDoneCard = icjcDoneHold !== null && (icjcComplete || scenario === "driving");
+  const showIcjcDoneCard = icjcEnabled && icjcDoneHold !== null && (icjcComplete || scenario === "driving");
   // B road cue (target lane + chevrons) reads the stage from the frame loop.
   useEffect(() => {
-    icjcStageRef.current = scenario === "icjc-approach" ? icjc.stage : null;
-  }, [scenario, icjc.stage]);
+    icjcStageRef.current = icjcEnabled && scenario === "icjc-approach" ? icjc.stage : null;
+  }, [scenario, icjc.stage, icjcEnabled]);
   const playbackKey = "standard-driving";
   // Back on the home screen after a drive (report closed or reset), the 3D view
   // starts over from the start position.
@@ -481,7 +561,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       <div
         className="scene-layers"
         data-guidance-mode={isDriving ? "straight-preview" : "hidden"}
-        data-fd-stage={beginnerCare ? fdStage ?? "off" : undefined}
+        data-fd-stage={beginnerCare ? (followingDistanceEnabled ? fdStage ?? "off" : "off") : undefined}
       >
         {/* The wall shows nine screens in one browser process. Each Google
             vector map takes a WebGL context next to the virtual 3D view, so
@@ -506,6 +586,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             onProgressChange={handleProgressChange}
             onPlaybackStop={handlePlaybackStop}
             onIcjcApproach={handleIcjcApproach}
+            icjcEnabled={icjcEnabled}
             playbackStartMs={playbackStartMs}
           />
         )}
@@ -517,8 +598,10 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
           <Drive3DLayer
             playbackKey={`${playbackKey}-${driveCycle}`}
             playbackStartMs={playbackStartMs}
-            followingAlertActive={scenario === "following-distance-alert"}
-            icjcActive={scenario === "icjc-approach"}
+            followingAlertActive={followingDistanceEnabled && scenario === "following-distance-alert"}
+            icjcActive={icjcEnabled && scenario === "icjc-approach"}
+            followingDistanceEnabled={followingDistanceEnabled}
+            onFollowingGapChange={setFollowingGap}
             playbackEndMs={playbackEndMs}
             onGuidanceChange={setNavigationGuidance}
             onProgressChange={handleProgressChange}
@@ -543,7 +626,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
         {/* B screen effect layer over the driving map (below the shell and
             the guidance): frame glow + vignette. Static stage opacity in CSS;
             during danger the 3D frame loop writes the breathing opacity. */}
-        {beginnerCare && (
+        {beginnerCare && followingDistanceEnabled && (
           <div
             ref={fdFxRef}
             className="fd-fx"
@@ -561,10 +644,10 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
           </div>
         )}
         {/* B IC/JC: right-edge blue guide while approaching (K1 §1.2). */}
-        {beginnerCare && scenario === "icjc-approach" && icjc.stage === "approach" && (
+        {beginnerCare && icjcEnabled && scenario === "icjc-approach" && icjc.stage === "approach" && (
           <div className="icjc-edge" aria-hidden="true" />
         )}
-        {beginnerCare && fdFlash > 0 && (
+        {beginnerCare && followingDistanceEnabled && fdFlash > 0 && (
           <div key={fdFlash} className="fd-fx fd-fx--flash" aria-hidden="true">
             <div className="fd-fx__frame" />
           </div>
@@ -649,6 +732,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             />
             <TrialOfferArtwork
               exiting={interactionExitScenario === "offer"}
+              features={careFeatures}
             />
             <TouchTarget
               className="trial-accept"
@@ -736,7 +820,28 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             />
             <TrialAppliedArtwork
               exiting={interactionExitScenario === "activation-confirmed"}
+              features={operatorCareFeatures}
+              userDisabled={userDisabled}
             />
+            {operatorCareFeatures.map((feature, index) => {
+              if (feature.safety) return null;
+              const top = appliedRowTop(operatorCareFeatures.length, index);
+              return (
+                <TouchTarget
+                  key={feature.id}
+                  className="user-feature-toggle"
+                  label={`${feature.title} ${userDisabled.includes(feature.id) ? "켜기" : "끄기"}`}
+                  disabled={touchPending}
+                  style={{
+                    left: `${((APPLIED_SWITCH.x - 60) / 1920) * 100}%`,
+                    top: `${(top / 1080) * 100}%`,
+                    width: `${((APPLIED_SWITCH.width + 80) / 1920) * 100}%`,
+                    height: `${(APPLIED_ROW.height / 1080) * 100}%`,
+                  }}
+                  onActivate={() => void postUserFeature(feature.id, userDisabled.includes(feature.id))}
+                />
+              );
+            })}
             <TouchTarget
               className="activation-confirm"
               label="Beginner Care Pass 체험 시작 확인"
@@ -759,12 +864,14 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
         {(scenario === "active" || scenario === "deactivated") && (
           <TrialActiveArtwork
             exiting={interactionExitScenario === "active" || scenario === "deactivated"}
+            featureCount={scenario === "deactivated" ? deactivatedCareFeatures.length : careFeatures.length}
           />
         )}
 
-        {scenario === "following-distance-alert" && (
+        {followingDistanceEnabled && scenario === "following-distance-alert" && (
           <FollowingDistanceDanger
             warning={followingDistancePreview}
+            gapMeters={followingGap}
             exiting={transientExitScenario === "following-distance-alert"}
             variant={abStandard ? "a-std" : "b"}
             onStageChange={handleFdStage}
@@ -784,20 +891,46 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             closes it with the Kill card exit and goes back to default. */}
         {scenario === "deactivated" && (
           <>
-            <PolicyDeactivatedBanner exiting={interactionExitScenario === "deactivated"} />
+            <PolicyDeactivatedBanner
+              features={deactivatedCareFeatures.map((feature) => feature.title)}
+              exiting={interactionExitScenario === "deactivated"}
+            />
             <TouchTarget
               className="policy-off-confirm"
               label="정책 비활성화 안내 확인"
               disabled={touchPending}
               style={{
-                left: `${(POLICY_DEACTIVATED_ACTION_RECT.x / 1920) * 100}%`,
-                top: `${(POLICY_DEACTIVATED_ACTION_RECT.y / 1080) * 100}%`,
-                width: `${(POLICY_DEACTIVATED_ACTION_RECT.width / 1920) * 100}%`,
-                height: `${(POLICY_DEACTIVATED_ACTION_RECT.height / 1080) * 100}%`,
+                left: `${(deactivatedActionRect.x / 1920) * 100}%`,
+                top: `${(deactivatedActionRect.y / 1080) * 100}%`,
+                width: `${(deactivatedActionRect.width / 1920) * 100}%`,
+                height: `${(deactivatedActionRect.height / 1080) * 100}%`,
               }}
               onActivate={() =>
                 void postTouchAction("/mock/action/deactivated-confirm", "deactivated")
               }
+            />
+          </>
+        )}
+
+        {/* 주행 중 정책이 꺼졌다는 안내: 주행과 기능은 그대로 두고 "확인"을 누를 때까지 보인다.
+            정책이 다시 켜지면 서버가 거두고(`policy-end` show=false), 정차해 기본 화면 등으로 가면 사라진다. */}
+        {policyEndVisible && (scenario === "driving" || scenario === "following-distance-alert" || scenario === "icjc-approach" || scenario === "safe-default-driving") && (
+          <>
+            <PolicyDeactivatedBanner features={[]} copy={POLICY_END_COPY} />
+            <TouchTarget
+              className="policy-off-confirm"
+              label="정책 비활성화 안내 확인"
+              style={{
+                left: `${(policyEndActionRect.x / 1920) * 100}%`,
+                top: `${(policyEndActionRect.y / 1080) * 100}%`,
+                width: `${(policyEndActionRect.width / 1920) * 100}%`,
+                height: `${(policyEndActionRect.height / 1080) * 100}%`,
+              }}
+              onActivate={() => {
+                void fetch("/mock/action/policy-end-confirm", { method: "POST" }).catch((error: unknown) => {
+                  console.error("[IVI MOCK] Policy end confirm failed.", error);
+                });
+              }}
             />
           </>
         )}

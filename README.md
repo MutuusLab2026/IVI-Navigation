@@ -304,6 +304,53 @@ Web과 수동 트리거 모두 4176의 `/mock/trigger`를 사용합니다. 별�
 
 `RUN.cmd`로 서버를 준비하고 브라우저는 사용자가 직접 엽니다. 처음에는 p1만 표시하고 A/B 준비·시작 요청에 따라 9화면 3×3으로 전환합니다. p1과 9화면은 동시에 표시하지 않습니다. 기존 A/B `?wall=1` 렌더링과 30fps는 유지합니다. reset은 p1 초기 화면으로 복귀합니다.
 
+## 기능별 제어 (시나리오 1, Unleash 없음)
+
+기능제어 화면(p1)의 Feature 3개는 Operation Web이 정한 값을 `feature` 이벤트에 실어 보내서 켜고 끈다. Unleash를 쓰지 않으며 값의 정본은 웹이 보낸 마지막 명령이다(기본 ON).
+Unleash는 A/B Test(시나리오 2)에만 쓴다.
+
+| Feature | 끄면 IVI에서 일어나는 일 |
+| --- | --- |
+| `FEAT-00022` 전방 안전거리 3단계 | 전방 안전거리 경고 카드·단계 색상이 나오지 않는다 |
+| `FEAT-00023` 급가속 억제 | 화면에는 영향이 없다(상태만 기록) |
+| `FEAT-00024` IC·JC 경로 사전 안내 | 친절한 IC·JC 사전 안내가 나오지 않는다(일반 경로 안내는 유지) |
+
+```http
+POST http://127.0.0.1:4176/mock/trigger
+Content-Type: application/json
+
+{"event":"feature","featureId":"FEAT-00022","enabled":false}
+```
+
+- `featureId`와 `enabled`는 `feature` 이벤트에서만 허용한다. 대상은 p1 하나이며 화면 상태와 무관하게 받는다. 알 수 없는 `featureId`나 boolean이 아닌 값은 400이다.
+- 응답은 기존 필드에 `featureId`, `enabled`, `applied`, `source`(`push`)를 더한다. `/health`의 `capabilities`에 `feature-flag`, `kill-feature`가 있고 `features`에 현재 값과 `source`(`default`/`push`)가 있다.
+- dispatcher는 웹이 마지막으로 보낸 값을 기억한다. p1이 다시 시작되어 모든 Feature가 ON으로 돌아오거나 p1이 잠시 응답하지 않아 명령이 실패해도, p1이 돌아오면 그 값으로 맞춘다(약 1초 간격 확인).
+- `reset`(데모 초기화)을 받으면 모든 Feature가 기본값 ON으로 돌아가고 p1에도 바로 반영된다.
+- 정책 단위의 켜기·끄기는 기존 `offer`/`deactivate`다. `deactivate`는 상태에 따라 달리 받는다: 적용 중 카드(`active`)는 그 시점에 켜져 있던 기능만 보이는 해제 배너, 주행 전 카드(offer·적용 중·확인)는 닫고 기본 화면, 주행 중에는 주행·기능을 그대로 두고 "이번 주행까지만 기능이 적용됩니다" 안내 배너("확인"까지 유지, 정책이 다시 켜지면 거둠)를 띄운다. 자세한 표는 [`docs/events-and-triggers.md`](docs/events-and-triggers.md)의 "정책 끄기"에 있다.
+- `kill`에는 `featureId`(`FEAT-NNNNN`)와 `featureName`(60자 이하)을 선택으로 실을 수 있고, 서버는 값을 받아 `kill-feature` 이벤트로 내보내지만, 지금 p1 Kill 카드는 main과 같은 기본 문구만 보여 주고 이름은 쓰지 않는다(문구 논의 뒤 다시 쓸 수 있게 필드는 남겨 둠, 2026-11-10). Kill Switch 적용 뒤 정상 주행 중에도 `kill`을 한 번 더 받는다(두 번째 Kill Switch).
+- 사용자 직접 끄기: 체험권 "적용되었습니다" 카드에서 안전 기능(FEAT-00022, FEAT-00023)은 잠겨 있고 FEAT-00024만 끌 수 있다. 우선순위는 Kill Switch·Safe Default > 운영자 정책 > 사용자 설정이며, 운영자가 꺼 둔 기능은 사용자가 켤 수 없다. IVI 안에서만 동작하며 웹과 동기화하지 않는다(`POST /mock/action/user-feature`).
+- 테스트: `npm.cmd run test:features`.
+
+## Unleash SDK로 A/B 배정 (시나리오 2, 선택)
+
+A/B Test의 대상군 배정을 dispatcher의 Unleash Node SDK로 평가할 수 있다. 기본값은 `off`라서 SDK 없이도 `ratio` 배정으로 똑같이 동작한다.
+기능제어(시나리오 1)는 Unleash를 쓰지 않는다. 실행법·폴백 사유·검증은 [`UNLEASH-SDK.md`](UNLEASH-SDK.md)에 있다.
+
+1. `.env.local.example`을 참고해 `.env.local`에 `IVI_UNLEASH_MODE=server`, `IVI_UNLEASH_URL`(예: `http://localhost:4242/unleash/api/`), `IVI_UNLEASH_CLIENT_TOKEN`을 넣는다(`bootstrap`은 `config/unleash-bootstrap.json`만 쓰며 네트워크가 필요 없다). 토큰은 저장소·로그·화면에 남기지 않는다.
+2. `RUN.cmd`를 다시 실행한 뒤 `curl.exe http://127.0.0.1:4176/health`에서 `capabilities`에 `ab-flag`, `unleash.ready=true`가 보이는지 확인한다.
+3. 웹이 `ab`에 정책 ID를 `flag`로 보내면 dispatcher가 실제 정책 Variant를 평가해 화면별 2D/3D를 정한다. 응답의 `assignment`와 `/health`의 `lastAbAssignment`에서 `source`(`sdk`/`ratio`)와 폴백 `reason`을 확인한다.
+
+```http
+POST http://127.0.0.1:4176/mock/trigger
+Content-Type: application/json
+
+{"event":"ab","ratio":{"a":50,"b":50},"flag":"AB.FEAT-99999.1"}
+```
+
+- `flag`는 `ab`에서만 허용되고 `AB.`로 시작해야 한다. SDK가 꺼져 있거나 평가할 수 없으면 같은 `ratio`로 폴백하므로 A/B 대수는 같다(50/50 → A 5, B 4).
+- 정책을 켠 직후에도 평가되도록, Flag가 아직 안 보이면 `IVI_UNLEASH_FLAG_WAIT_MS`(기본 2500ms)까지 기다린 뒤에 폴백한다.
+- 테스트: `npm.cmd run test:unleash`(SDK 평가기와 dispatcher A/B).
+
 ## 빌드
 
 ```powershell

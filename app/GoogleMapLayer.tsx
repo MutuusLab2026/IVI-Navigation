@@ -35,6 +35,9 @@ type GoogleMapLayerProps = {
     distanceMeters: number;
   }) => void;
   onIcjcApproach?: () => void;
+  // Feature FEAT-00024: when off the 2D playback does not announce the IC/JC
+  // approach, so the screen stays on the normal navigation guidance.
+  icjcEnabled?: boolean;
   // When the 3D driving layer is shown on top, the 2D map keeps running the
   // route playback (guidance, progress, IC/JC and stop callbacks) but stops
   // moving its camera and drawing the route/puck.
@@ -321,6 +324,7 @@ export default function GoogleMapLayer({
   onProgressChange,
   onPlaybackStop,
   onIcjcApproach,
+  icjcEnabled = true,
   suspendDrivingVisuals = false,
   playbackDisabled = false,
 }: GoogleMapLayerProps) {
@@ -328,6 +332,8 @@ export default function GoogleMapLayer({
   // Read inside the animation loop so toggling it never restarts playback.
   const suspendVisualsRef = useRef(suspendDrivingVisuals);
   suspendVisualsRef.current = suspendDrivingVisuals;
+  const icjcEnabledRef = useRef(icjcEnabled);
+  icjcEnabledRef.current = icjcEnabled;
   const mapRef = useRef<google.maps.Map | null>(null);
   const puckRef = useRef<NavigationPuck | null>(null);
   const routeLineRef = useRef<google.maps.Polyline | null>(null);
@@ -475,6 +481,7 @@ export default function GoogleMapLayer({
       lastFrameTime = now;
       const routeDistance = distanceAtTime(geometry, playbackSeconds);
       if (
+        icjcEnabledRef.current &&
         !icjcApproachNotified &&
         routeDistance >= icjcApproachDistance &&
         routeDistance < icjcTargetDistance

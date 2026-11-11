@@ -79,6 +79,10 @@ const preNoticeDrivingStates = new Set(
   [...drivingStates].filter((state) => state !== "feature-problem-notification"),
 );
 const reportReadyStates = new Set(["destination-overview", "safe-default"]);
+// The Kill Switch request (`notification`) is accepted while driving and also
+// while driving on after a Kill Switch (safe-default-driving), so another
+// Feature can be killed in the same drive.
+const killRequestStates = new Set([...drivingStates, "safe-default-driving"]);
 const triggerRules = new Map([
   ["offer", { from: "default", to: "offer" }],
   ["offer-manual", { from: "default", to: "offer" }],
@@ -87,7 +91,7 @@ const triggerRules = new Map([
   ["start", { from: new Set(["default", "safe-default", "destination-overview"]), to: "driving" }],
   ["distance-alert", { from: preNoticeDrivingStates, to: "following-distance-alert" }],
   ["icjc", { from: preNoticeDrivingStates, to: "icjc-approach" }],
-  ["notification", { from: drivingStates, to: "feature-problem-notification" }],
+  ["notification", { from: killRequestStates, to: "feature-problem-notification" }],
   ["destination", { from: preNoticeDrivingStates, to: "destination-overview" }],
   // Manual Kill from the destination screen only. Scenario 1 (p1) applies the
   // Kill Switch itself once the car has stopped for the feature-problem notice
@@ -103,8 +107,21 @@ const triggerRules = new Map([
   ["report", { from: reportReadyStates, to: "driving-report" }],
   ["reset", { from: null, to: "default" }],
 ]);
+// 정책 끄기(`deactivate`)는 상태에 따라 다르게 받는다(2026-11-11). 위 규칙의 `active`는 그대로이고, 나머지는 /mock/trigger에서 따로 처리한다.
+//  - offer·activation-applying·activation-confirmed: 아직 주행 전이라 카드를 닫고 기본 화면(default)으로 돌린다.
+//  - 주행 중(policyEndDrivingStates): 주행과 기능은 그대로 두고 "이번 주행까지만 적용" 안내 배너를 띄운다(`policy-end` 이벤트, "확인"까지 유지).
+//    그 사이에 정책이 다시 켜져 `offer`가 오면 안내를 거두고 계속 진행한다.
+//  - 목적지·리포트(이미 정차): 할 일이 없어 요청만 받는다.
+const policyOffBeforeDriveStates = new Set(["offer", "activation-applying", "activation-confirmed"]);
+const policyEndDrivingStates = new Set([...preNoticeDrivingStates, "safe-default-driving"]);
+// 주행이 이어지는 동안(Kill 흐름 포함) 정책 종료 예정 표시를 유지한다. 이 밖의 상태(기본·목적지·리포트 등)로 가면 지운다.
+const policyEndKeepStates = new Set([...drivingStates, "kill-applying", "kill-applied", "safe-default-driving"]);
+const policyOffStopStates = new Set(["destination-overview", "safe-default", "driving-report"]);
 const clients = new Set();
 let currentState = "default";
+// 주행 중 정책이 꺼졌다: 이번 주행까지만 적용되고 다음 정차 이후부터는 적용되지 않는다. 안내는 "확인"까지 보인다.
+let policyEndPending = false;
+let policyEndAcknowledged = false;
 let transientExitTimer;
 let transientDismissTimer;
 let activationAppliedTimer;
@@ -117,6 +134,28 @@ let safeDefaultReceived = false;
 // `policyName`), shown in the p1 notice banner; null → default wording.
 let deactivatedPolicyName = null;
 const POLICY_NAME_MAX = 120;
+// Feature flags owned by p1. When the dispatcher is active, Operation Web's
+// `feature` events (relayed by the dispatcher) set these values; they stay ON
+// by default so the screen is usable without a web.
+const featureFlags = {
+  "FEAT-00022": true,
+  "FEAT-00023": true,
+  "FEAT-00024": true,
+};
+const knownFeatureIds = new Set(Object.keys(featureFlags));
+
+// 사용자가 차량 화면(체험권 적용 완료 카드)에서 직접 끈 기능. 운영자 Flag(featureFlags)와 따로 둔다.
+// 우선순위: Kill Switch·Safe Default > 운영자 정책 > 사용자 설정. 그래서
+//  - 운영자가 꺼 둔 기능은 사용자가 켤 수 없고(요청 거절),
+//  - 안전 기능(ASIL 등급이 있는 기능)은 사용자가 끌 수 없다.
+// 실제로 동작하는 기능은 두 값을 합친 effectiveFeatureFlags()다. 새 체험권 제안(offer)이나 reset 때 비운다.
+const SAFETY_FEATURE_IDS = new Set(["FEAT-00022", "FEAT-00023"]);
+const userDisabledFeatures = new Set();
+function effectiveFeatureFlags() {
+  const effective = { ...featureFlags };
+  for (const id of userDisabledFeatures) effective[id] = false;
+  return effective;
+}
 // When the current state was entered (ms since epoch), for /health checks.
 let stateSince = Date.now();
 const transientRules = new Map([
@@ -238,6 +277,7 @@ function scheduleDrivingSequence() {
   drivingSequenceTimers = scheduledStates.map(([delayMs, state]) =>
     setTimeout(() => {
       if (currentState === "driving") {
+        if (state === "following-distance-alert" && !effectiveFeatureFlags()["FEAT-00022"]) return;
         scenarioPhase = state;
         broadcast(state, `driving-sequence-${state}`);
       }
@@ -250,6 +290,26 @@ function broadcastEvent(eventName, state) {
   for (const client of clients) {
     client.write(message);
   }
+}
+
+function featureFlagsMessage() {
+  return `event: features\ndata: ${JSON.stringify(featureFlags)}\n\n`;
+}
+
+function userFeaturesMessage() {
+  return `event: user-features\ndata: ${JSON.stringify([...userDisabledFeatures])}\n\n`;
+}
+
+function setUserDisabledFeatures(ids) {
+  userDisabledFeatures.clear();
+  for (const id of ids) userDisabledFeatures.add(id);
+  for (const client of clients) client.write(userFeaturesMessage());
+}
+
+function setFeatureFlag(featureId, enabled) {
+  if (featureFlags[featureId] === enabled) return;
+  featureFlags[featureId] = enabled;
+  for (const client of clients) client.write(featureFlagsMessage());
 }
 
 // A/B 화면의 2D↔3D 전환을 브라우저에 알린다. 화면은 start/reset에서만 바뀐다.
@@ -308,11 +368,46 @@ function policyNameMessage() {
   return `event: policy-name\ndata: ${JSON.stringify(deactivatedPolicyName ?? "")}\n\n`;
 }
 
+// Feature the current Kill Switch flow is about (`notification` may carry
+// `featureId` / `featureName`; the cards name it). null → generic wording.
+let killFeature = null;
+function normalizeKillFeature(payload) {
+  const id = typeof payload.featureId === "string" && /^FEAT-\d{5}$/.test(payload.featureId.trim()) ? payload.featureId.trim() : null;
+  const name = typeof payload.featureName === "string"
+    ? payload.featureName.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60)
+    : "";
+  if (!id && !name) return null;
+  return { id, name: name || null };
+}
+function killFeatureMessage() {
+  return `event: kill-feature\ndata: ${JSON.stringify(killFeature)}\n\n`;
+}
+
+// Features that were ON when the policy was turned off. The deactivation
+// notice lists only these (a Feature switched off earlier is not promised or
+// taken away again). Sent with the policy name, before the `deactivated` event.
+let deactivatedFeatureIds = Object.keys(featureFlags);
+function policyFeaturesMessage() {
+  return `event: policy-features\ndata: ${JSON.stringify(deactivatedFeatureIds)}\n\n`;
+}
+
+// `policy-end` 이벤트: 주행 중 정책 끄기 안내 배너를 보일지(show). 화면은 이 값과 현재 상태로 배너를 그린다.
+function policyEndMessage() {
+  return `event: policy-end\ndata: ${JSON.stringify({ show: policyEndPending && !policyEndAcknowledged })}\n\n`;
+}
+function setPolicyEnd(pending, acknowledged = false) {
+  policyEndPending = pending;
+  policyEndAcknowledged = acknowledged;
+  for (const client of clients) client.write(policyEndMessage());
+}
+
 function broadcast(state, cause = "scenario") {
   if (state !== "active") clearAutoDrivingTimer();
   clearTransientTimers();
   if (currentState !== state) stateSince = Date.now();
   currentState = state;
+  // 주행이 끝나는 상태(기본·목적지·리포트 등)로 가면 정책 종료 예정 표시를 지운다.
+  if (policyEndPending && !policyEndKeepStates.has(state)) setPolicyEnd(false);
   broadcastEvent("scenario", state);
   scheduleTransientDismiss(state);
 }
@@ -356,7 +451,8 @@ const server = createServer(async (request, response) => {
   if (
     url.pathname === "/mock/trigger" ||
     url.pathname === "/health" ||
-    url.pathname === "/runtime-config"
+    url.pathname === "/runtime-config" ||
+    url.pathname === "/mock/features"
   ) {
     allowCors(request, response);
     if (request.method === "OPTIONS") {
@@ -377,13 +473,21 @@ const server = createServer(async (request, response) => {
       playbackStopped: playbackStopHandled,
       safeDefaultReceived,
       policyName: deactivatedPolicyName,
+      policyEnd: { pending: policyEndPending, acknowledged: policyEndAcknowledged },
       stateSince,
       rcLink: rcLink?.status,
       variant,
       view: currentView,
       port,
       acceptedEvent: "start",
+      features: { ...featureFlags },
+      userDisabledFeatures: [...userDisabledFeatures],
     });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/mock/features") {
+    sendJson(response, 200, { ...featureFlags });
     return;
   }
 
@@ -405,9 +509,16 @@ const server = createServer(async (request, response) => {
       Connection: "keep-alive",
     });
     clients.add(response);
-    if (currentState === "deactivated") response.write(policyNameMessage());
+    if (currentState === "deactivated") {
+      response.write(policyFeaturesMessage());
+      response.write(policyNameMessage());
+    }
+    response.write(policyEndMessage());
     response.write(`event: scenario\ndata: ${currentState}\n\n`);
     response.write(`event: view\ndata: ${currentView}\n\n`);
+    response.write(featureFlagsMessage());
+    response.write(userFeaturesMessage());
+    if (killFeature) response.write(killFeatureMessage());
     request.on("close", () => clients.delete(response));
     return;
   }
@@ -416,6 +527,26 @@ const server = createServer(async (request, response) => {
     try {
       const payload = await readJson(request);
       const eventName = typeof payload.event === "string" ? payload.event.trim().toLowerCase() : "";
+      if (eventName === "feature") {
+        const featureId = typeof payload.featureId === "string" ? payload.featureId.trim().toUpperCase() : "";
+        if (!knownFeatureIds.has(featureId) || typeof payload.enabled !== "boolean") {
+          sendJson(response, 400, {
+            error: "feature requires a known featureId and boolean enabled",
+            instance: instanceId,
+            knownFeatureIds: [...knownFeatureIds],
+          });
+          return;
+        }
+        setFeatureFlag(featureId, payload.enabled);
+        sendJson(response, 200, {
+          status: "ok",
+          state: currentState,
+          featureId,
+          enabled: payload.enabled,
+          features: { ...featureFlags },
+        });
+        return;
+      }
       const requestedView = payload.view === "2d" || payload.view === "3d" ? payload.view : "";
       if (payload.view !== undefined && !requestedView) {
         sendJson(response, 400, {
@@ -427,6 +558,52 @@ const server = createServer(async (request, response) => {
       const policyName = eventName === "deactivate" ? normalizePolicyName(payload.policyName) : { name: null };
       if (policyName.error) {
         sendJson(response, 400, { error: policyName.error, instance: instanceId });
+        return;
+      }
+      if (eventName === "distance-alert" && !effectiveFeatureFlags()["FEAT-00022"]) {
+        sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00022", instance: instanceId });
+        return;
+      }
+      if (eventName === "icjc" && !effectiveFeatureFlags()["FEAT-00024"]) {
+        sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00024", instance: instanceId });
+        return;
+      }
+      // 정책 끄기: active 밖의 상태는 아래처럼 따로 받는다(active는 기존 규칙으로 해제 배너).
+      if (eventName === "deactivate" && currentState !== "active") {
+        const caller = request.socket.remoteAddress ?? "unknown";
+        if (policyOffBeforeDriveStates.has(currentState)) {
+          // 주행 전: 카드를 닫고 기본 화면으로(reset과 같이 진행 중이던 적용·자동 출발 예약은 취소).
+          deactivatedPolicyName = policyName.name;
+          clearActivationAppliedTimer();
+          clearAutoDrivingTimer();
+          if (userDisabledFeatures.size) setUserDisabledFeatures([]);
+          scenarioPhase = "idle";
+          playbackStopHandled = false;
+          broadcast("default", "operator-deactivate");
+          console.log(`[IVI MOCK] applied trigger instance=${instanceId} event=deactivate from=${caller} state=${currentState} (before drive) policyName=${JSON.stringify(deactivatedPolicyName)}`);
+          sendJson(response, 200, { status: "ok", state: currentState });
+          return;
+        }
+        if (policyEndDrivingStates.has(currentState)) {
+          // 주행 중: 상태와 기능은 그대로 두고 "이번 주행까지만 적용" 안내만 띄운다.
+          deactivatedPolicyName = policyName.name;
+          // 이미 안내했으면(확인 뒤 포함) 같은 정책 끄기가 또 와도 다시 띄우지 않는다. 정책이 다시 켜졌다 꺼질 때만 새로 띄운다.
+          if (!policyEndPending) setPolicyEnd(true, false);
+          console.log(`[IVI MOCK] applied trigger instance=${instanceId} event=deactivate from=${caller} state=${currentState} (policy-end notice) policyName=${JSON.stringify(deactivatedPolicyName)}`);
+          sendJson(response, 200, { status: "ok", state: currentState, policyEnd: "notice" });
+          return;
+        }
+        if (policyOffStopStates.has(currentState)) {
+          // 이미 정차한 화면(목적지·리포트): 이번 주행은 끝났으므로 할 일이 없다.
+          sendJson(response, 200, { status: "ok", state: currentState, ignored: true });
+          return;
+        }
+      }
+      // 주행 중 정책 끄기 안내가 떠 있는 동안 정책이 다시 켜지면(offer) 안내를 거두고 그대로 진행한다.
+      if (eventName === "offer" && policyEndPending && policyEndDrivingStates.has(currentState)) {
+        setPolicyEnd(false);
+        console.log(`[IVI MOCK] applied trigger instance=${instanceId} event=offer state=${currentState} (policy-end notice withdrawn)`);
+        sendJson(response, 200, { status: "ok", state: currentState, policyEnd: "withdrawn" });
         return;
       }
       const rule = triggerRules.get(eventName);
@@ -459,8 +636,17 @@ const server = createServer(async (request, response) => {
         playbackStopHandled = false;
         safeDefaultReceived = false;
       }
-      if (eventName === "reset") clearActivationAppliedTimer();
+      if (["reset", "offer", "offer-manual"].includes(eventName) && userDisabledFeatures.size) setUserDisabledFeatures([]);
+      if (eventName === "reset") {
+        clearActivationAppliedTimer();
+        clearAutoDrivingTimer();
+        killFeature = null;
+      }
       if (eventName === "kill") safeDefaultReceived = true;
+      if (eventName === "notification") {
+        killFeature = normalizeKillFeature(payload);
+        for (const client of clients) client.write(killFeatureMessage());
+      }
       if (eventName === "destination") playbackStopHandled = true;
       if (["reset", "destination", "kill", "report"].includes(eventName)) {
         clearDrivingSequenceTimers();
@@ -481,7 +667,11 @@ const server = createServer(async (request, response) => {
       if (eventName === "reset") setView(initialView);
       if (eventName === "deactivate") {
         deactivatedPolicyName = policyName.name;
-        for (const client of clients) client.write(policyNameMessage());
+        deactivatedFeatureIds = Object.entries(effectiveFeatureFlags()).filter(([, enabled]) => enabled).map(([id]) => id);
+        for (const client of clients) {
+          client.write(policyFeaturesMessage());
+          client.write(policyNameMessage());
+        }
       }
       broadcast(rule.to, `operator-${eventName}`);
       if (eventName === "driving" || eventName === "start") {
@@ -512,8 +702,47 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  // 체험권 적용 완료 카드에서 사용자가 비안전 기능을 켜고 끈다.
+  if (request.method === "POST" && url.pathname === "/mock/action/user-feature") {
+    try {
+      const payload = await readJson(request);
+      const featureId = typeof payload.featureId === "string" ? payload.featureId.trim().toUpperCase() : "";
+      if (!knownFeatureIds.has(featureId) || typeof payload.enabled !== "boolean") {
+        sendJson(response, 400, { error: "user-feature requires a known featureId and boolean enabled", knownFeatureIds: [...knownFeatureIds] });
+        return;
+      }
+      const reject = (reason) => sendJson(response, 409, { ok: false, error: "USER_FEATURE_NOT_ALLOWED", reason, featureId, state: currentState });
+      if (currentState !== "activation-confirmed") return reject("state");
+      if (SAFETY_FEATURE_IDS.has(featureId)) return reject("safety");
+      if (!featureFlags[featureId]) return reject("operator-off");
+      const next = new Set(userDisabledFeatures);
+      if (payload.enabled) next.delete(featureId);
+      else next.add(featureId);
+      setUserDisabledFeatures(next);
+      sendJson(response, 200, { status: "ok", state: currentState, userDisabledFeatures: [...userDisabledFeatures] });
+    } catch {
+      sendJson(response, 400, { error: "Invalid JSON payload" });
+    }
+    return;
+  }
+
+  // 주행 중 정책 끄기 안내 배너의 "확인": 안내만 닫고 주행·기능은 그대로 둔다(정차하면 종료 예정 표시도 사라진다).
+  if (request.method === "POST" && url.pathname === "/mock/action/policy-end-confirm") {
+    if (!policyEndPending || policyEndAcknowledged) {
+      sendJson(response, 409, { error: "No policy-end notice to confirm", state: currentState });
+      return;
+    }
+    setPolicyEnd(true, true);
+    sendJson(response, 200, { status: "ok", state: currentState });
+    return;
+  }
+
   if (request.method === "POST" && touchActions.has(url.pathname)) {
     const action = touchActions.get(url.pathname);
+    if (url.pathname === "/mock/action/icjc-progress" && !effectiveFeatureFlags()["FEAT-00024"]) {
+      sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00024", state: currentState });
+      return;
+    }
     if (currentState !== action.from) {
       sendJson(response, 409, {
         error: "Touch action is not valid in the current screen",
