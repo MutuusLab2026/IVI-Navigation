@@ -29,8 +29,8 @@ export const KILL_FLOW_COPY: Record<
   },
   applied: {
     title: "안전한 설정으로 전환했어요",
-    body: ["점검이 필요한 기능은 Safe Default로 전환됐어요.", "주변을 확인한 뒤 천천히 출발해 주세요."],
-    label: "Safe Default 적용 완료",
+    body: ["점검이 필요한 기능은 기본 안전 동작으로 전환됐어요.", "주변을 확인한 뒤 천천히 출발해 주세요."],
+    label: "기본 안전 동작 적용 완료",
     status: "",
   },
 };
