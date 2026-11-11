@@ -21,7 +21,7 @@ import DecorativeTouchLayer, {
 import FollowingDistanceDanger, { type Stage as FollowingStage } from "./FollowingDistanceDanger";
 import GoogleMapLayer from "./GoogleMapLayer";
 import KillFlowCard, { type KillFlowStage } from "./KillFlowCard";
-import PolicyDeactivatedBanner, { policyDeactivatedActionRect } from "./PolicyDeactivatedBanner";
+import PolicyDeactivatedBanner, { POLICY_END_COPY, policyDeactivatedActionRect } from "./PolicyDeactivatedBanner";
 import {
   ICJC_DONE_HOLD_MS,
   IcJcDoneCardA,
@@ -176,6 +176,9 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
   const followingDistanceEnabled = features["FEAT-00022"];
   const icjcEnabled = features["FEAT-00024"];
   const [scenario, setScenario] = useState<ScenarioState>("default");
+  // 주행 중 정책이 꺼졌다는 안내(서버 `policy-end`). 주행·기능은 그대로 두고 "확인"까지 배너만 보인다.
+  const [policyEndVisible, setPolicyEndVisible] = useState(false);
+  const policyEndActionRect = policyDeactivatedActionRect(0);
   const [navigationGuidance, setNavigationGuidance] =
     useState<NavigationGuidanceData>(guidancePreview);
   const [drivingReport, setDrivingReport] =
@@ -358,6 +361,14 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       }
     };
     events.addEventListener("user-features", updateUserFeatures as EventListener);
+    const updatePolicyEnd = (event: MessageEvent<string>) => {
+      try {
+        setPolicyEndVisible((JSON.parse(event.data) as { show?: unknown }).show === true);
+      } catch {
+        setPolicyEndVisible(false);
+      }
+    };
+    events.addEventListener("policy-end", updatePolicyEnd as EventListener);
     return () => {
       // The server's `policy-name` event (policy Operation Web turned off) is
       // not shown: the notice title always names Beginner Care Pass.
@@ -367,6 +378,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
       events.removeEventListener("features", updateFeatures as EventListener);
       events.removeEventListener("policy-features", updatePolicyFeatures as EventListener);
       events.removeEventListener("user-features", updateUserFeatures as EventListener);
+      events.removeEventListener("policy-end", updatePolicyEnd as EventListener);
       events.close();
     };
   }, [applyFeatures, applyDeactivatedFeatures, applyUserDisabled]);
@@ -896,6 +908,29 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
               onActivate={() =>
                 void postTouchAction("/mock/action/deactivated-confirm", "deactivated")
               }
+            />
+          </>
+        )}
+
+        {/* 주행 중 정책이 꺼졌다는 안내: 주행과 기능은 그대로 두고 "확인"을 누를 때까지 보인다.
+            정책이 다시 켜지면 서버가 거두고(`policy-end` show=false), 정차해 기본 화면 등으로 가면 사라진다. */}
+        {policyEndVisible && (scenario === "driving" || scenario === "following-distance-alert" || scenario === "icjc-approach" || scenario === "safe-default-driving") && (
+          <>
+            <PolicyDeactivatedBanner features={[]} copy={POLICY_END_COPY} />
+            <TouchTarget
+              className="policy-off-confirm"
+              label="정책 비활성화 안내 확인"
+              style={{
+                left: `${(policyEndActionRect.x / 1920) * 100}%`,
+                top: `${(policyEndActionRect.y / 1080) * 100}%`,
+                width: `${(policyEndActionRect.width / 1920) * 100}%`,
+                height: `${(policyEndActionRect.height / 1080) * 100}%`,
+              }}
+              onActivate={() => {
+                void fetch("/mock/action/policy-end-confirm", { method: "POST" }).catch((error: unknown) => {
+                  console.error("[IVI MOCK] Policy end confirm failed.", error);
+                });
+              }}
             />
           </>
         )}

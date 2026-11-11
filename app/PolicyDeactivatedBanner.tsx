@@ -16,6 +16,15 @@ export const POLICY_DEACTIVATED_COPY = {
   action: "확인",
 };
 
+// 주행 중에 정책이 꺼졌을 때(서버 `policy-end` 이벤트)의 안내. 같은 카드를 쓰되 기능 목록 없이 문구만 다르다.
+// 주행과 기능은 그대로 두고 "확인"을 누를 때까지 보인다. 정책이 다시 켜지면(offer) 서버가 거둔다.
+export const POLICY_END_COPY = {
+  title: "Beginner Care Pass가 해제되었습니다",
+  body: "정책이 비활성화되어 이번 주행까지만 기능이 적용됩니다.",
+  last: "다음 정차 이후부터는 기능이 적용되지 않습니다.",
+  action: "확인",
+};
+
 // Card geometry in 1920 px (v5 mockup, legacy Kill card rhythm). Baseline
 // steps: top→title 80, title→body 75, body→1st bullet 60, bullet→bullet 48,
 // bullet→last line 75, last line→"확인" 84, "확인"→bottom 60. Bullet dot +32,
@@ -55,10 +64,11 @@ type PolicyDeactivatedBannerProps = {
   features: readonly string[];
   // Closing after "확인": Kill card exit (warning-hun-exit, 250 ms).
   exiting?: boolean;
+  // 문구(기본은 해제 안내, 주행 중 안내는 POLICY_END_COPY).
+  copy?: typeof POLICY_DEACTIVATED_COPY;
 };
 
-export default function PolicyDeactivatedBanner({ features, exiting = false }: PolicyDeactivatedBannerProps) {
-  const copy = POLICY_DEACTIVATED_COPY;
+export default function PolicyDeactivatedBanner({ features, exiting = false, copy = POLICY_DEACTIVATED_COPY }: PolicyDeactivatedBannerProps) {
   const { bulletY, lastY, actionY, cardH, cardTop } = layoutFor(features.length);
   return (
     <svg

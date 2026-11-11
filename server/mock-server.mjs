@@ -107,8 +107,21 @@ const triggerRules = new Map([
   ["report", { from: reportReadyStates, to: "driving-report" }],
   ["reset", { from: null, to: "default" }],
 ]);
+// 정책 끄기(`deactivate`)는 상태에 따라 다르게 받는다(2026-11-11). 위 규칙의 `active`는 그대로이고, 나머지는 /mock/trigger에서 따로 처리한다.
+//  - offer·activation-applying·activation-confirmed: 아직 주행 전이라 카드를 닫고 기본 화면(default)으로 돌린다.
+//  - 주행 중(policyEndDrivingStates): 주행과 기능은 그대로 두고 "이번 주행까지만 적용" 안내 배너를 띄운다(`policy-end` 이벤트, "확인"까지 유지).
+//    그 사이에 정책이 다시 켜져 `offer`가 오면 안내를 거두고 계속 진행한다.
+//  - 목적지·리포트(이미 정차): 할 일이 없어 요청만 받는다.
+const policyOffBeforeDriveStates = new Set(["offer", "activation-applying", "activation-confirmed"]);
+const policyEndDrivingStates = new Set([...preNoticeDrivingStates, "safe-default-driving"]);
+// 주행이 이어지는 동안(Kill 흐름 포함) 정책 종료 예정 표시를 유지한다. 이 밖의 상태(기본·목적지·리포트 등)로 가면 지운다.
+const policyEndKeepStates = new Set([...drivingStates, "kill-applying", "kill-applied", "safe-default-driving"]);
+const policyOffStopStates = new Set(["destination-overview", "safe-default", "driving-report"]);
 const clients = new Set();
 let currentState = "default";
+// 주행 중 정책이 꺼졌다: 이번 주행까지만 적용되고 다음 정차 이후부터는 적용되지 않는다. 안내는 "확인"까지 보인다.
+let policyEndPending = false;
+let policyEndAcknowledged = false;
 let transientExitTimer;
 let transientDismissTimer;
 let activationAppliedTimer;
@@ -378,11 +391,23 @@ function policyFeaturesMessage() {
   return `event: policy-features\ndata: ${JSON.stringify(deactivatedFeatureIds)}\n\n`;
 }
 
+// `policy-end` 이벤트: 주행 중 정책 끄기 안내 배너를 보일지(show). 화면은 이 값과 현재 상태로 배너를 그린다.
+function policyEndMessage() {
+  return `event: policy-end\ndata: ${JSON.stringify({ show: policyEndPending && !policyEndAcknowledged })}\n\n`;
+}
+function setPolicyEnd(pending, acknowledged = false) {
+  policyEndPending = pending;
+  policyEndAcknowledged = acknowledged;
+  for (const client of clients) client.write(policyEndMessage());
+}
+
 function broadcast(state, cause = "scenario") {
   if (state !== "active") clearAutoDrivingTimer();
   clearTransientTimers();
   if (currentState !== state) stateSince = Date.now();
   currentState = state;
+  // 주행이 끝나는 상태(기본·목적지·리포트 등)로 가면 정책 종료 예정 표시를 지운다.
+  if (policyEndPending && !policyEndKeepStates.has(state)) setPolicyEnd(false);
   broadcastEvent("scenario", state);
   scheduleTransientDismiss(state);
 }
@@ -448,6 +473,7 @@ const server = createServer(async (request, response) => {
       playbackStopped: playbackStopHandled,
       safeDefaultReceived,
       policyName: deactivatedPolicyName,
+      policyEnd: { pending: policyEndPending, acknowledged: policyEndAcknowledged },
       stateSince,
       rcLink: rcLink?.status,
       variant,
@@ -487,6 +513,7 @@ const server = createServer(async (request, response) => {
       response.write(policyFeaturesMessage());
       response.write(policyNameMessage());
     }
+    response.write(policyEndMessage());
     response.write(`event: scenario\ndata: ${currentState}\n\n`);
     response.write(`event: view\ndata: ${currentView}\n\n`);
     response.write(featureFlagsMessage());
@@ -539,6 +566,44 @@ const server = createServer(async (request, response) => {
       }
       if (eventName === "icjc" && !effectiveFeatureFlags()["FEAT-00024"]) {
         sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00024", instance: instanceId });
+        return;
+      }
+      // 정책 끄기: active 밖의 상태는 아래처럼 따로 받는다(active는 기존 규칙으로 해제 배너).
+      if (eventName === "deactivate" && currentState !== "active") {
+        const caller = request.socket.remoteAddress ?? "unknown";
+        if (policyOffBeforeDriveStates.has(currentState)) {
+          // 주행 전: 카드를 닫고 기본 화면으로(reset과 같이 진행 중이던 적용·자동 출발 예약은 취소).
+          deactivatedPolicyName = policyName.name;
+          clearActivationAppliedTimer();
+          clearAutoDrivingTimer();
+          if (userDisabledFeatures.size) setUserDisabledFeatures([]);
+          scenarioPhase = "idle";
+          playbackStopHandled = false;
+          broadcast("default", "operator-deactivate");
+          console.log(`[IVI MOCK] applied trigger instance=${instanceId} event=deactivate from=${caller} state=${currentState} (before drive) policyName=${JSON.stringify(deactivatedPolicyName)}`);
+          sendJson(response, 200, { status: "ok", state: currentState });
+          return;
+        }
+        if (policyEndDrivingStates.has(currentState)) {
+          // 주행 중: 상태와 기능은 그대로 두고 "이번 주행까지만 적용" 안내만 띄운다.
+          deactivatedPolicyName = policyName.name;
+          // 이미 안내했으면(확인 뒤 포함) 같은 정책 끄기가 또 와도 다시 띄우지 않는다. 정책이 다시 켜졌다 꺼질 때만 새로 띄운다.
+          if (!policyEndPending) setPolicyEnd(true, false);
+          console.log(`[IVI MOCK] applied trigger instance=${instanceId} event=deactivate from=${caller} state=${currentState} (policy-end notice) policyName=${JSON.stringify(deactivatedPolicyName)}`);
+          sendJson(response, 200, { status: "ok", state: currentState, policyEnd: "notice" });
+          return;
+        }
+        if (policyOffStopStates.has(currentState)) {
+          // 이미 정차한 화면(목적지·리포트): 이번 주행은 끝났으므로 할 일이 없다.
+          sendJson(response, 200, { status: "ok", state: currentState, ignored: true });
+          return;
+        }
+      }
+      // 주행 중 정책 끄기 안내가 떠 있는 동안 정책이 다시 켜지면(offer) 안내를 거두고 그대로 진행한다.
+      if (eventName === "offer" && policyEndPending && policyEndDrivingStates.has(currentState)) {
+        setPolicyEnd(false);
+        console.log(`[IVI MOCK] applied trigger instance=${instanceId} event=offer state=${currentState} (policy-end notice withdrawn)`);
+        sendJson(response, 200, { status: "ok", state: currentState, policyEnd: "withdrawn" });
         return;
       }
       const rule = triggerRules.get(eventName);
@@ -658,6 +723,17 @@ const server = createServer(async (request, response) => {
     } catch {
       sendJson(response, 400, { error: "Invalid JSON payload" });
     }
+    return;
+  }
+
+  // 주행 중 정책 끄기 안내 배너의 "확인": 안내만 닫고 주행·기능은 그대로 둔다(정차하면 종료 예정 표시도 사라진다).
+  if (request.method === "POST" && url.pathname === "/mock/action/policy-end-confirm") {
+    if (!policyEndPending || policyEndAcknowledged) {
+      sendJson(response, 409, { error: "No policy-end notice to confirm", state: currentState });
+      return;
+    }
+    setPolicyEnd(true, true);
+    sendJson(response, 200, { status: "ok", state: currentState });
     return;
   }
 
