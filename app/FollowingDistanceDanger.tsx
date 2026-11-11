@@ -46,6 +46,9 @@ type FollowingDistanceDangerProps = {
     distanceText: string;
   };
   exiting?: boolean;
+  // Gap (m) to the lead car measured by the 3D view. The stage and the number follow this distance alone. Without it (a 2D screen, which draws no
+  // cars) the card falls back to its own scripted curve.
+  gapMeters?: number | null;
   // "b" (default): the B (Beginner Care) card, on every 3D screen (B slots
   // and p1). "a-std": the A screen card (2D), a plain route-banner style card.
   // (The original p1 card "a" was removed 2026-11-04: p1 = B since 2026-11-03.)
@@ -97,6 +100,7 @@ const COPY_A_STD: Record<Stage, { word: string; action: string }> = {
 
 export default function FollowingDistanceDanger({
   warning,
+  gapMeters,
   exiting = false,
   variant = "b",
   onStageChange,
@@ -114,7 +118,7 @@ export default function FollowingDistanceDanger({
     return () => window.clearInterval(timer);
   }, [openedAt]);
 
-  const exactGap = alertGapMeters(sinceSeconds);
+  const exactGap = gapMeters ?? alertGapMeters(sinceSeconds);
   const stage = stageFor(exactGap);
   // Rounded down so the number never contradicts the stage (12.7 m is danger).
   const gap = Math.floor(exactGap);

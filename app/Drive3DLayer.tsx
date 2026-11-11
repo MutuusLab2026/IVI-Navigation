@@ -97,6 +97,9 @@ type Drive3DLayerProps = {
   onGuidanceChange?: (guidance: NavigationGuidanceData) => void;
   onProgressChange?: (progress: { durationSeconds: number; distanceMeters: number }) => void;
   onIcjcApproach?: () => void;
+  // Gap (m) to the lead car in the ego lane, while the following-distance feature is on (null: no lead car in the lane or the feature is off).
+  // Called when it changes by 0.1 m or more. The card shows this value, so card, lane colour and the lead-car label all follow the distance alone.
+  onFollowingGapChange?: (gapMeters: number | null) => void;
   onPlaybackStop?: (result: { durationSeconds: number; distanceMeters: number }) => void;
   // Called once, `stopOnNotice.killAfterStopSeconds` after the car has stopped
   // for the feature-problem notice (0: on the frame the car comes to a stop).
@@ -489,6 +492,7 @@ export default function Drive3DLayer({
   onGuidanceChange,
   onProgressChange,
   onIcjcApproach,
+  onFollowingGapChange,
   onPlaybackStop,
   onStoppedForNotice,
   onStatusChange,
@@ -506,8 +510,8 @@ export default function Drive3DLayer({
   // Read inside the frame loop so pausing/resuming never restarts the drive.
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
-  const callbacksRef = useRef({ onGuidanceChange, onProgressChange, onIcjcApproach, onPlaybackStop, onStoppedForNotice });
-  callbacksRef.current = { onGuidanceChange, onProgressChange, onIcjcApproach, onPlaybackStop, onStoppedForNotice };
+  const callbacksRef = useRef({ onGuidanceChange, onProgressChange, onIcjcApproach, onFollowingGapChange, onPlaybackStop, onStoppedForNotice });
+  callbacksRef.current = { onGuidanceChange, onProgressChange, onIcjcApproach, onFollowingGapChange, onPlaybackStop, onStoppedForNotice };
   // Read inside the frame loop so toggling it never restarts the drive.
   const alertActiveRef = useRef(followingAlertActive);
   alertActiveRef.current = followingAlertActive;
@@ -829,6 +833,8 @@ export default function Drive3DLayer({
       let alertEndedAt: number | null = null;
       let gapAtAlertEnd = 0;
       let wasAlertActive = false;
+      // Last gap reported to the card (undefined: nothing reported yet).
+      let reportedGap: number | null | undefined;
       // B: card stage this frame, danger breathing, lead-car minimum opacity
       // after the alert.
       let careStage: DistanceStage | null = null;
@@ -1416,7 +1422,6 @@ export default function Drive3DLayer({
         const leadPlan =
           leadCarTargetRel(scenarioSeconds, alertActiveRef.current, alertStartedAt, clock, alertEndedAt, gapAtAlertEnd);
         const leadTargetRel = leadPulledAhead + leadPlan.rel;
-        const leadPlannedGap = leadPulledAhead + leadPlan.gap;
         stepTraffic(
           cars,
           dt,
@@ -1430,13 +1435,22 @@ export default function Drive3DLayer({
         // visible in the ego lane: blue (normal) / amber (caution) / red (danger).
         const leadInLane = leadCar !== null && !takeExit &&
           Math.abs(egoLane - leadCar.lane) < 0.5 && trafficOpacity(leadCar.rel) > 0.01;
-        // The stage follows the scripted gap (the same curve as the following-
-        // distance card) rather than the lead car's drawn position, so the lane
-        // colour and the card change together (the car tracks the curve
-        // closely, see leadCarTargetRel).
-        const stageNow = followingDistanceEnabledRef.current
-          ? distanceStageFor(leadInLane ? leadPlannedGap : null)
-          : "normal";
+        // The stage depends on the distance to the lead car alone, never on how
+        // long the alert has been running: the drawn gap (the same one as the
+        // lead-car label) gives the lane colour, and the card shows that same
+        // value. So turning the feature off and on again mid-drive cannot leave
+        // the card and the lane colour at different stages.
+        const shownGap = leadInLane && leadCar ? leadCar.rel - drive3d.leadCar.carLengthMeters : null;
+        const stageNow = followingDistanceEnabledRef.current ? distanceStageFor(shownGap) : "normal";
+        const gapForCard = followingDistanceEnabledRef.current ? shownGap : null;
+        if (
+          reportedGap === undefined ||
+          (gapForCard === null) !== (reportedGap === null) ||
+          (gapForCard !== null && reportedGap !== null && Math.abs(gapForCard - reportedGap) >= 0.1)
+        ) {
+          reportedGap = gapForCard;
+          cb.onFollowingGapChange?.(gapForCard);
+        }
         // B (Beginner Care): the card stage drives the effects. While it is
         // danger, one breathing phase is computed here and written to the
         // screen frame and card glow (and the v1 ribbon / chevrons on

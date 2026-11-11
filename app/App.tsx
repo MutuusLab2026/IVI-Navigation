@@ -207,6 +207,8 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
   const [fdStage, setFdStage] = useState<FollowingStage | null>(null);
   const [fdTone, setFdTone] = useState<"caution" | "danger">("caution");
   const [fdFlash, setFdFlash] = useState(0);
+  // Distance (m) to the lead car reported by the 3D view; the card shows it so card and lane colour agree.
+  const [followingGap, setFollowingGap] = useState<number | null>(null);
   const fdStageRef = useRef<FollowingStage | null>(null);
   const fdFxRef = useRef<HTMLDivElement>(null);
   const fdCardGlowRef = useRef<HTMLDivElement>(null);
@@ -587,6 +589,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
             followingAlertActive={followingDistanceEnabled && scenario === "following-distance-alert"}
             icjcActive={icjcEnabled && scenario === "icjc-approach"}
             followingDistanceEnabled={followingDistanceEnabled}
+            onFollowingGapChange={setFollowingGap}
             playbackEndMs={playbackEndMs}
             onGuidanceChange={setNavigationGuidance}
             onProgressChange={handleProgressChange}
@@ -856,6 +859,7 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
         {followingDistanceEnabled && scenario === "following-distance-alert" && (
           <FollowingDistanceDanger
             warning={followingDistancePreview}
+            gapMeters={followingGap}
             exiting={transientExitScenario === "following-distance-alert"}
             variant={abStandard ? "a-std" : "b"}
             onStageChange={handleFdStage}
