@@ -1840,66 +1840,6 @@ body,
   }
 }
 
-/* Policy deactivation notice on p1 (PolicyDeactivatedBanner): the legacy
-   Kill "기능 중지" card (.safe-default-hun: 1520 wide at x 200, rx 16,
-   #1F2123, title 42/600 #F1F0F4, body 28 #C7C7C7, last line 24) centred on
-   the whole screen (960, 540), three feature bullets, "확인" in the
-   activation card's blue (.supplied-banner-action). No icon, no dim. Same
-   enter/exit as the Kill card (warning-hun-enter / warning-hun-exit). */
-.policy-off-hun {
-  position: absolute;
-  inset: 0;
-  z-index: 8;
-  display: block;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.policy-off-hun__card {
-  transform-box: fill-box;
-  transform-origin: top;
-  animation: warning-hun-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-
-.policy-off-hun__card--exit {
-  animation: warning-hun-exit 250ms cubic-bezier(0.4, 0, 1, 1) both;
-}
-
-.policy-off-hun text {
-  font-family: Roboto, "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
-  font-style: normal;
-}
-
-.policy-off-hun__title {
-  fill: #f1f0f4;
-  font-size: 42px;
-  font-weight: 600;
-}
-
-.policy-off-hun__body {
-  fill: #c7c7c7;
-  font-size: 28px;
-  font-weight: 400;
-}
-
-.policy-off-hun__secondary {
-  fill: #c7c7c7;
-  font-size: 24px;
-  font-weight: 400;
-}
-
-.policy-off-hun .supplied-banner-action {
-  font-size: 28px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .policy-off-hun__card,
-  .policy-off-hun__card--exit {
-    animation-duration: 1ms;
-  }
-}
-
 /* Top-left turn banner drawn in code (RouteBanner): one banner for the whole
    drive, fixed font sizes; only its contents change. */
 .route-banner {
@@ -2166,4 +2106,70 @@ body,
 .gm-err-container,
 .gm-err-content {
   display: none !important;
+}
+
+/* 주행 중 정책 끄기 안내(PolicyEndNotice): Kill 카드와 같은 모양의 카드를 위쪽 오른쪽에 둔다(길 안내를 가리지 않게).
+   터치 대상이 아니고 몇 초 뒤 서버가 거둔다. */
+.policy-end-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+}
+
+.policy-end-card {
+  position: absolute;
+  top: calc(118 * var(--u));
+  /* 오른쪽 끝에 붙인다(지도 오른쪽 가장자리 안쪽 여백이 왼쪽 길 안내 카드와 같게). 폭은 글자 길이에 맞춘다. */
+  right: calc(104 * var(--u));
+  box-sizing: border-box;
+  padding: calc(44 * var(--u)) calc(56 * var(--u)) calc(40 * var(--u)) calc(44 * var(--u));
+  display: flex;
+  align-items: flex-start;
+  gap: calc(26 * var(--u));
+  border: calc(1 * var(--u)) solid #444746;
+  border-radius: calc(18 * var(--u));
+  color: #fff;
+  background: #1f2123;
+  animation: fd-std-fade-in 250ms ease-out both;
+}
+
+/* 아이콘은 왼쪽 위(제목 높이)에 두고 그 아래는 비워 둔다. 제목과 본문은 같은 왼쪽 선에서 시작한다. */
+.policy-end-card__copy {
+  min-width: 0;
+  text-align: left;
+}
+
+.policy-end-card__icon {
+  flex: none;
+  width: calc(56 * var(--u));
+  height: calc(56 * var(--u));
+  color: #9aa0a6;
+}
+
+.policy-end-card__icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.policy-end-card__title {
+  font-size: calc(46 * var(--u));
+  font-weight: 600;
+  line-height: calc(54 * var(--u));
+  white-space: nowrap;
+}
+
+.policy-end-card__body {
+  margin-top: calc(16 * var(--u));
+  font-size: calc(36 * var(--u));
+  font-weight: 500;
+  line-height: calc(56 * var(--u));
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .policy-end-card {
+    animation: none;
+  }
 }
