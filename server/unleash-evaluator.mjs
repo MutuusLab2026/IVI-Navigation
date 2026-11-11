@@ -121,6 +121,32 @@ const ratioAssignment = ({ flag, slots, ratio, reason }) => {
   };
 };
 
+// 이 정책이 적용되지 않는 경우(Flag가 꺼져 있음, 대상 그룹이 아님): 모든 화면이 대조군(A, 2D)이다. B로 보내지 않는다.
+const controlAssignment = ({ flag, slots, reason, source = "sdk" }) => {
+  const targetSlots = normalizeSlots(slots);
+  return {
+    source,
+    reason,
+    ...(flag ? { flag } : {}),
+    off: true,
+    aCount: targetSlots.length,
+    bCount: 0,
+    perScreen: targetSlots.map((instance) => ({ instance, variant: "A", view: "2d" })),
+  };
+};
+export { controlAssignment };
+
+// Flag의 Variant 가중치(0~1000)에서 A/B 배분 비율(합 100)을 구한다. 없으면 null.
+const ratioFromFeature = (feature) => {
+  const variants = variantDefinitions(feature);
+  const weight = (name) => Number(variants.find((entry) => entry?.name === name)?.weight);
+  const a = weight("A");
+  const b = weight("B");
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b < 0 || a + b <= 0) return null;
+  const percentA = Math.round(a / (a + b) * 100);
+  return { a: percentA, b: 100 - percentA };
+};
+
 const variantDefinitions = (feature) => [
   ...(Array.isArray(feature?.variants) ? feature.variants : []),
   ...(Array.isArray(feature?.strategies)
@@ -291,8 +317,12 @@ export function createUnleashEvaluator(options = {}) {
 
     try {
       const feature = await findEnabledFlag(flag);
-      if (!feature || !feature.enabled) {
+      // Unleash에 없는 Flag(웹이 Unleash 없이 만든 정책 등)는 비율 배정으로, Unleash에 있는데 꺼져 있으면 시작하지 않는다.
+      if (!feature) {
         return ratioAssignment({ flag, slots: targetSlots, ratio: normalizedRatio, reason: "flag-missing" });
+      }
+      if (!feature.enabled) {
+        return controlAssignment({ flag, slots: targetSlots, reason: "flag-disabled" });
       }
       if (!variantDefinitions(feature).length) {
         return ratioAssignment({ flag, slots: targetSlots, ratio: normalizedRatio, reason: "variant-not-found" });
@@ -330,7 +360,9 @@ export function createUnleashEvaluator(options = {}) {
         }
 
         if (!found) {
-          const reason = !sawEnabled ? "context-not-matched" : !sawVariant ? "variant-not-found" : "seed-search-failed";
+          // Flag는 켜져 있는데 이 화면의 사용자 정보가 대상 그룹(세그먼트)·적용 기간에 맞지 않아 Unleash가 적용하지 않는다.
+          if (!sawEnabled) return controlAssignment({ flag, slots: targetSlots, reason: "segment-not-matched" });
+          const reason = !sawVariant ? "variant-not-found" : "seed-search-failed";
           return ratioAssignment({ flag, slots: targetSlots, ratio: normalizedRatio, reason });
         }
         cache.set(cacheKey, found);
@@ -358,5 +390,39 @@ export function createUnleashEvaluator(options = {}) {
     client = null;
   };
 
-  return { mode, status, assignAb, close };
+  // Flag 상태를 SDK가 아는 만큼 돌려준다. SDK를 쓸 수 없으면(꺼짐·준비 전) null이라 호출한 쪽이 판단하지 않는다.
+  // dispatcher가 시작한 A/B가 Unleash에서 꺼지거나 지워졌는지 계속 보는 데 쓴다.
+  const flagState = (flag) => {
+    if (mode === "off" || !client || !ready) return null;
+    try {
+      const feature = findFlag(flag);
+      return { known: Boolean(feature), enabled: Boolean(feature?.enabled) };
+    } catch {
+      return null;
+    }
+  };
+
+  // 켜져 있는 A/B 정책 Flag(`AB.`로 시작) 이름들. SDK를 쓸 수 없으면 null.
+  const enabledAbFlags = () => {
+    if (mode === "off" || !client || !ready) return null;
+    try {
+      return client.getFeatureToggleDefinitions(true)
+        .filter((entry) => typeof entry.name === "string" && entry.name.startsWith("AB.") && entry.enabled)
+        .map((entry) => entry.name);
+    } catch {
+      return null;
+    }
+  };
+
+  // Flag의 Variant 가중치로 정한 A/B 비율. 없거나 SDK를 쓸 수 없으면 null.
+  const ratioOf = (flag) => {
+    if (mode === "off" || !client || !ready) return null;
+    try {
+      return ratioFromFeature(findFlag(flag));
+    } catch {
+      return null;
+    }
+  };
+
+  return { mode, status, assignAb, flagState, enabledAbFlags, ratioOf, properties: context.properties, close };
 }

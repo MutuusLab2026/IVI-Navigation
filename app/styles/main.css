@@ -2160,3 +2160,10 @@ body,
   }
 }
 
+
+/* Google 지도 키·주소 제한 등으로 지도를 불러오지 못하면 Google이 지도 위에 "죄송합니다. 문제가 발생했습니다." 상자를 띄운다.
+   시연 화면에서는 보이지 않게 가린다(지도 자리는 비어 보인다). 원인을 보려면 개발자 도구 콘솔의 Google Maps 오류를 본다. */
+.gm-err-container,
+.gm-err-content {
+  display: none !important;
+}

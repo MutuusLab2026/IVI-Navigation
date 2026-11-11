@@ -156,7 +156,7 @@ test("health reports the feature and A/B capabilities", async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());
   const status = await health(harness.baseUrl);
-  assert.deepEqual(status.capabilities, ["ab-flag", "feature-flag", "kill-feature"]);
+  assert.deepEqual(status.capabilities, ["ab-flag", "ab-policy", "ab-stop", "ab-follow", "ab-preload", "feature-flag", "kill-feature"]);
   assert.equal(status.unleash.mode, "off");
   assert.deepEqual(status.features.map((item) => [item.featureId, item.enabled, item.source]), [
     ["FEAT-00022", true, "default"],

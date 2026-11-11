@@ -82,15 +82,20 @@ test("off mode never initializes the SDK and uses the legacy ratio assignment", 
   assert.equal(result.bCount, 3);
 });
 
-test("segment mismatch falls back before evaluating variants", async (t) => {
+test("segment mismatch: the policy does not apply and every screen is the control", async (t) => {
   const evaluator = createEvaluator({
     context: { properties: { ageGroup: "30대", drivingYears: "0", customerGroup: "" } },
   });
   t.after(() => evaluator.close());
 
   const result = await assign(evaluator, { a: 50, b: 50 });
-  assert.equal(result.source, "ratio");
-  assert.equal(result.reason, "context-not-matched");
+  // 대상 그룹이 아니면 Unleash는 정책을 적용하지 않는다: 모두 대조군(A, 2D), B는 없다.
+  assert.equal(result.source, "sdk");
+  assert.equal(result.reason, "segment-not-matched");
+  assert.equal(result.off, true);
+  assert.equal(result.aCount, 9);
+  assert.equal(result.bCount, 0);
+  assert.ok(result.perScreen.every((item) => item.variant === "A" && item.view === "2d"));
 });
 
 test("per-screen order keeps slot order and maps A to 2D and B to 3D", async (t) => {
@@ -161,7 +166,7 @@ test("a just-enabled flag is evaluated by the SDK after waiting for it to sync",
   assert.ok(Date.now() - startedAt >= 400, "it had to wait for the flag to be enabled");
 });
 
-test("a flag that never gets enabled falls back to the ratio only after the wait", async (t) => {
+test("a flag that stays disabled in Unleash is reported as disabled only after the wait", async (t) => {
   const fake = await startFakeUnleash({ enabledAfterMs: null });
   t.after(() => fake.close());
   const evaluator = createUnleashEvaluator({
@@ -173,9 +178,12 @@ test("a flag that never gets enabled falls back to the ratio only after the wait
   const startedAt = Date.now();
   const result = await assign(evaluator, { a: 50, b: 50 });
   const elapsed = Date.now() - startedAt;
-  assert.equal(result.source, "ratio");
-  assert.equal(result.reason, "flag-missing");
-  assert.equal(result.aCount, 5);
+  // Unleash에 있는데 끝까지 꺼져 있으면(없는 Flag가 아니라) 실험을 시작하지 않는다.
+  assert.equal(result.source, "sdk");
+  assert.equal(result.reason, "flag-disabled");
+  assert.equal(result.off, true);
+  assert.equal(result.aCount, 9);
+  assert.equal(result.bCount, 0);
   assert.ok(elapsed >= 450, `waited ${elapsed}ms`);
 });
 
@@ -186,4 +194,26 @@ test("bootstrap mode does not wait for a missing flag", async (t) => {
   const result = await assign(evaluator, { a: 50, b: 50 }, "AB.DOES-NOT-EXIST.1");
   assert.equal(result.reason, "flag-missing");
   assert.ok(Date.now() - startedAt < 500, "bootstrap values never change, so there is nothing to wait for");
+});
+
+test("flagState, enabledAbFlags and ratioOf read what the SDK already holds", async (t) => {
+  const evaluator = createEvaluator();
+  t.after(() => evaluator.close());
+  await assign(evaluator, { a: 50, b: 50 }); // SDK가 준비될 때까지 기다린다
+
+  assert.deepEqual(evaluator.flagState(FLAG), { known: true, enabled: true });
+  assert.deepEqual(evaluator.flagState("AB.NOT-THERE.1"), { known: false, enabled: false });
+  assert.ok(evaluator.enabledAbFlags().includes(FLAG));
+  assert.ok(evaluator.enabledAbFlags().every((name) => name.startsWith("AB.")));
+  // 부트스트랩 Flag의 Variant 가중치는 A 500 · B 500이다.
+  assert.deepEqual(evaluator.ratioOf(FLAG), { a: 50, b: 50 });
+  assert.equal(evaluator.ratioOf("AB.NOT-THERE.1"), null);
+});
+
+test("without the SDK (off) flagState, enabledAbFlags and ratioOf report nothing", () => {
+  const evaluator = createUnleashEvaluator({ mode: "off" });
+  assert.equal(evaluator.flagState(FLAG), null);
+  assert.equal(evaluator.enabledAbFlags(), null);
+  assert.equal(evaluator.ratioOf(FLAG), null);
+  evaluator.close();
 });

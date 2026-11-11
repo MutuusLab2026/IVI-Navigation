@@ -130,14 +130,15 @@ Content-Type: application/json
 | --- | --- | --- |
 | `sdk-off` | `IVI_UNLEASH_MODE=off` 또는 미설정 | 기존 ratio |
 | `sdk-not-ready` | SDK가 준비 시간 안에 동기화되지 않음 | 기존 ratio |
-| `flag-missing` | Flag가 없거나 비활성 | 기존 ratio |
+| `flag-missing` | Unleash에 없는 Flag | 기존 ratio(웹이 정책 요약 `policy`를 보냈으면 그것으로 대상 그룹·기간을 판단, `source: "local"`) |
+| `flag-disabled` | Unleash에 있는데 꺼져 있음(2026-11-11) | 시작하지 않고 9화면을 처음 상태로 둔다. `off: true` |
 | `stickiness-not-userid` | `random`/`default` 등 결정적 평가가 어려운 stickiness | 기존 ratio |
 | `variant-not-found` | Flag에 Variant 정의가 없음 | 기존 ratio |
 | `seed-search-failed` | 원하는 Variant를 만드는 시드를 찾지 못함 | 기존 ratio |
-| `context-not-matched` | Segment/Constraint 불일치 | 기존 ratio |
+| `segment-not-matched` | Segment/Constraint·적용 기간 불일치(2026-11-11, 이전 이름 `context-not-matched`) | 정책을 적용하지 않는다: 모든 화면 A(2D), `off: true` |
 | `evaluation-error` | SDK 평가 중 예외 | 기존 ratio |
 
-`source`는 `sdk` 또는 `ratio`다. `ratio` 폴백에서도 `perScreen`의 순서와 `view` 매핑은 기존 규칙(A=2d, B=3d)을 따른다.
+`source`는 `sdk`, `local`(Unleash 없이 정책 요약으로 판단) 또는 `ratio`다. `ratio` 폴백에서도 `perScreen`의 순서와 `view` 매핑은 기존 규칙(A=2d, B=3d)을 따른다.
 
 ### 4.4 정책을 켠 직후의 SDK 반영 대기
 
@@ -194,3 +195,13 @@ git switch main
 - SDK만 끄려면 `.env.local`에서 `IVI_UNLEASH_MODE=off`로 바꾸거나 변수를 지운다.
 - 테스트 자원을 정리하려면 Unleash에서 `AB.FEAT-99999.1`, `seg.AB.FEAT-99999.1`, `ivi-ccs-gateway-2`를 삭제한다. 기존 `ivi-ccs-gateway`는 다른 작업이 참조할 수 있으므로 먼저 확인한다.
 - 보고서 커밋을 되돌릴 때는 `git revert <보고서 커밋>`으로 새 커밋을 만든다.
+
+## 10. Flag를 따라가는 시작·종료 (2026-11-11)
+
+이전에는 `ab`를 받을 때 한 번만 Flag를 평가해서, 이미 시작한 A/B는 웹에서 정책을 꺼도 Unleash 관리 화면에서 꺼도 그대로였다. 지금은 dispatcher가 시작한 A/B의 Flag를 계속 본다.
+
+- 시작한 A/B의 Flag가 Unleash에서 꺼지거나 지워지면 9화면을 처음 상태로 돌린다(`ab-follow`, 약 2~3초). 웹은 Unleash로 동작할 때 비활성화·삭제 때 IVI에 아무것도 보내지 않는다.
+- 시작한 뒤에 켜진 새 A/B Flag는 Variant 가중치(A:B)로 비율을 정해 스스로 시작한다(dispatcher를 켤 때 이미 켜져 있던 Flag는 제외).
+- 대상 그룹·적용 기간은 SDK가 평가한다. 맞지 않으면 모든 화면이 A다.
+- Unleash를 쓸 수 없을 때는 웹이 정책 요약(`policy`)과 `ab`, `ab-stop`으로 알리고 dispatcher가 비율·대상 그룹·적용 기간·켜짐을 스스로 판단한다(`ab-policy-local.mjs`). Unleash가 이미 켜져 있던 중에 끊기면 SDK가 마지막으로 받은 값을 들고 있어 그 값대로 동작하지만, 끊긴 사이의 변경은 알 수 없다.
+- 감시 간격은 `IVI_AB_WATCH_MS`(기본 1000)다. 자세한 표는 `docs/events-and-triggers.md`의 "A/B 시작·종료".

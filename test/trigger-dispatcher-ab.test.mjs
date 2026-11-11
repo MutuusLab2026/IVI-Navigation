@@ -131,7 +131,7 @@ test("SDK assignment is mapped to screen views and exposed on health", async (t)
 
   const healthResponse = await fetch(`${harness.baseUrl}/health`);
   const health = await healthResponse.json();
-  assert.deepEqual(health.capabilities, ["ab-flag", "feature-flag", "kill-feature"]);
+  assert.deepEqual(health.capabilities, ["ab-flag", "ab-policy", "ab-stop", "ab-follow", "ab-preload", "feature-flag", "kill-feature"]);
   assert.equal(health.unleash.ready, true);
   assert.equal(health.lastAbAssignment.source, "sdk");
   assert.equal(health.lastAbAssignment.flag, "AB.FEAT-99999.1");
