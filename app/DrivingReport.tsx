@@ -69,7 +69,7 @@ export default function DrivingReport({
       </text>
 
       <text className="driving-report__feature-title" x="700" y="542">
-        전방 안전거리 확대 안내
+        전방 안전거리 3단계
       </text>
       <text className="driving-report__feature-detail" x="700" y="586">
         주의 진입 {report.followingCautionCountText}회

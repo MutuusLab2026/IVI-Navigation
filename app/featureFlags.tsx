@@ -27,7 +27,7 @@ export type CareFeatureCopy = {
 
 export const CARE_FEATURE_COPY: readonly CareFeatureCopy[] = [
   { id: "FEAT-00023", title: "급가속 억제", offerLines: ["부드러운 출발로", "안전한 주행을 도와줍니다."], detail: "부드러운 출발로 안전한 주행을 도와줍니다.", safety: true },
-  { id: "FEAT-00022", title: "전방 안전거리 확대 안내", offerLines: ["적절한 차간거리를 유지하도록", "안전하게 미리 알려줍니다."], detail: "적절한 차간거리를 유지하도록 안전하게 미리 안내합니다.", safety: true },
+  { id: "FEAT-00022", title: "전방 안전거리 3단계", offerLines: ["적절한 차간거리를 유지하도록", "안전하게 미리 알려줍니다."], detail: "적절한 차간거리를 유지하도록 안전하게 미리 안내합니다.", safety: true },
   { id: "FEAT-00024", title: "IC·JC 경로 사전 안내", offerLines: ["복잡한 분기점도", "미리 알려드립니다."], detail: "복잡한 분기점도 미리 알려드립니다.", safety: false },
 ];
 
