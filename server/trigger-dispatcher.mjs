@@ -42,8 +42,8 @@ const FEATURE_IDS = new Set(Object.keys(FEATURE_CONFIG));
 // per-Feature on/off command for p1 (value carried in the event, no Unleash).
 // A/B 종료·시작: Unleash가 있으면 dispatcher가 Flag를 계속 보다가 스스로 하고(`ab-follow`), 웹은 Unleash 없이 동작할 때만
 // `ab-stop`(종료)과 `ab`의 `policy`(대상 그룹·적용 기간, 아래 ab-policy-local.mjs)로 직접 알린다.
-// ab-preload: 웹이 정책을 등록할 때 보낸다(운영자 확정 2026-11-16). 9화면을 보이지 않게 미리 띄워 둔다(뷰어가 숨겨진 채 로드). 보여 주는 것은 활성화(`ab`) 때다.
-// ab-prepare: 수동 시험용. 전체를 초기화하고 9화면을 모두 2D 초기 상태로 보이게 대기시킨다(주행 없음).
+// ab-prepare: 정책을 등록할 때 9화면을 표시하고 모두 2D 초기 상태로 대기시킨다. A/B 배정과 주행은 활성화(`ab`) 때다.
+// ab-preload: 구버전 Web 호환용으로 9화면을 숨긴 채 미리 로드한다.
 const ALLOWED_EVENTS = new Set(["offer", "kill", "deactivate", "reset", "ab-prepare", "ab-preload", "ab", "ab-stop", "feature"]);
 const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName", "flag", "featureId", "enabled", "featureName", "policy"]);
 // `deactivate` only: name of the policy Operation Web turned off (banner text).
@@ -621,8 +621,7 @@ const WALL_HTML = `<!doctype html>
 <main id="abwall" class="wall"></main>
 <script>
   // 두 벽을 따로 둔다: wall은 기능제어 화면(p1) 하나, abwall은 A/B 9화면. 보이는 쪽만 바꾸고 iframe은 다시 만들지 않는다.
-  // 정책을 등록할 때(ab-preload) 9화면을 보이지 않게 미리 띄워 두면 활성화(displayMode ab) 때 다시 로드하지 않고 바로 보여 준다.
-  // (수동 시험용 ab-prepare는 9화면을 바로 보이게 대기시킨다.)
+  // 정책 등록(ab-prepare) 때 9화면을 2D 초기 상태로 표시하고, 활성화 때 같은 iframe에서 바로 A/B 배정·주행을 시작한다.
   const wall = document.getElementById('wall');
   const abwall = document.getElementById('abwall');
   let signature = '';
