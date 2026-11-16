@@ -35,7 +35,7 @@ type GoogleMapLayerProps = {
     distanceMeters: number;
   }) => void;
   onIcjcApproach?: () => void;
-  // Feature FEAT-00024: when off the 2D playback does not announce the IC/JC
+  // Feature FEAT-00188: when off the 2D playback does not announce the IC/JC
   // approach, so the screen stays on the normal navigation guidance.
   icjcEnabled?: boolean;
   // When the 3D driving layer is shown on top, the 2D map keeps running the

@@ -35,7 +35,7 @@ const listen = (server) => new Promise((resolve, reject) => {
 
 async function createHarness({ unleash = createUnleashEvaluator({ mode: "off" }) } = {}) {
   // p1처럼 동작하는 화면 서버: Feature는 모두 ON으로 시작하고, `reset`은 Feature 값을 바꾸지 않는다.
-  const features = { "FEAT-00022": true, "FEAT-00023": true, "FEAT-00024": true };
+  const features = { "FEAT-00189": true, "FEAT-00187": true, "FEAT-00188": true };
   const received = [];
   let reachable = true;
   const screen = http.createServer(async (request, response) => {
@@ -101,22 +101,22 @@ test("a feature event reaches p1 at once and its value is the only value", async
 
   const { response, payload } = await postTrigger(harness.baseUrl, {
     event: "feature",
-    featureId: "FEAT-00022",
+    featureId: "FEAT-00189",
     enabled: false,
   });
   assert.equal(response.status, 200);
-  assert.equal(payload.featureId, "FEAT-00022");
+  assert.equal(payload.featureId, "FEAT-00189");
   assert.equal(payload.enabled, false);
   assert.equal(payload.applied, true);
   assert.equal(payload.source, "push");
-  assert.equal(harness.features["FEAT-00022"], false);
+  assert.equal(harness.features["FEAT-00189"], false);
   // 정책 단위 이벤트는 보내지 않는다(Feature 하나만 바뀐다).
   assert.equal(harness.received.some((body) => body.event === "deactivate" || body.event === "offer"), false);
 
   await delay(120);
-  assert.equal(harness.features["FEAT-00022"], false, "no later source overrides the web value");
+  assert.equal(harness.features["FEAT-00189"], false, "no later source overrides the web value");
   const status = await health(harness.baseUrl);
-  const entry = status.features.find((item) => item.featureId === "FEAT-00022");
+  const entry = status.features.find((item) => item.featureId === "FEAT-00189");
   assert.equal(entry.enabled, false);
   assert.equal(entry.source, "push");
 });
@@ -137,19 +137,19 @@ test("feature values never come from the Unleash SDK, even when it is ready and 
   t.after(() => harness.close());
 
   await delay(150);
-  assert.deepEqual(harness.features, { "FEAT-00022": true, "FEAT-00023": true, "FEAT-00024": true });
+  assert.deepEqual(harness.features, { "FEAT-00189": true, "FEAT-00187": true, "FEAT-00188": true });
   const status = await health(harness.baseUrl);
   assert.deepEqual(status.features.map((item) => [item.featureId, item.enabled, item.source]), [
-    ["FEAT-00022", true, "default"],
-    ["FEAT-00023", true, "default"],
-    ["FEAT-00024", true, "default"],
+    ["FEAT-00189", true, "default"],
+    ["FEAT-00187", true, "default"],
+    ["FEAT-00188", true, "default"],
   ]);
   assert.equal(calls.some(([name]) => name === "evaluateFeature" || name === "onChange"), false);
 
-  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: false });
-  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: true });
+  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00189", enabled: false });
+  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00189", enabled: true });
   await delay(100);
-  assert.equal(harness.features["FEAT-00022"], true);
+  assert.equal(harness.features["FEAT-00189"], true);
 });
 
 test("health reports the feature and A/B capabilities", async (t) => {
@@ -159,9 +159,9 @@ test("health reports the feature and A/B capabilities", async (t) => {
   assert.deepEqual(status.capabilities, ["ab-flag", "ab-policy", "ab-stop", "ab-follow", "ab-preload", "feature-flag", "kill-feature"]);
   assert.equal(status.unleash.mode, "off");
   assert.deepEqual(status.features.map((item) => [item.featureId, item.enabled, item.source]), [
-    ["FEAT-00022", true, "default"],
-    ["FEAT-00023", true, "default"],
-    ["FEAT-00024", true, "default"],
+    ["FEAT-00189", true, "default"],
+    ["FEAT-00187", true, "default"],
+    ["FEAT-00188", true, "default"],
   ]);
 });
 
@@ -174,13 +174,13 @@ test("feature validation rejects unknown IDs, non-boolean values and other field
   assert.equal(unknown.payload.error, "UNKNOWN_FEATURE");
   const badId = await postTrigger(harness.baseUrl, { event: "feature", featureId: "nope", enabled: true });
   assert.equal(badId.response.status, 400);
-  const notBoolean = await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: "off" });
+  const notBoolean = await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00189", enabled: "off" });
   assert.equal(notBoolean.response.status, 400);
-  const withPolicy = await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: true, policyName: "x" });
+  const withPolicy = await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00189", enabled: true, policyName: "x" });
   assert.equal(withPolicy.response.status, 400);
-  const withFlag = await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: true, flag: "AB.FEAT-00023.001" });
+  const withFlag = await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00189", enabled: true, flag: "AB.FEAT-00187.001" });
   assert.equal(withFlag.response.status, 400, "flag belongs to the ab event only");
-  const offerWithFeature = await postTrigger(harness.baseUrl, { event: "offer", featureId: "FEAT-00022" });
+  const offerWithFeature = await postTrigger(harness.baseUrl, { event: "offer", featureId: "FEAT-00189" });
   assert.equal(offerWithFeature.response.status, 400);
   assert.equal(harness.received.length, 0, "nothing invalid reaches p1");
 });
@@ -218,12 +218,12 @@ test("p1 that restarts with every Feature ON is brought back to the last web val
   const harness = await createHarness();
   t.after(() => harness.close());
 
-  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00024", enabled: false });
-  assert.equal(harness.features["FEAT-00024"], false);
+  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00188", enabled: false });
+  assert.equal(harness.features["FEAT-00188"], false);
 
   // p1 재시작을 흉내 낸다: 모든 Feature가 ON으로 돌아온다.
-  harness.features["FEAT-00024"] = true;
-  await waitFor(() => harness.features["FEAT-00024"] === false, "p1 restored to the web value");
+  harness.features["FEAT-00188"] = true;
+  await waitFor(() => harness.features["FEAT-00188"] === false, "p1 restored to the web value");
 });
 
 test("a Feature command while p1 is down is remembered and applied when p1 is back", async (t) => {
@@ -231,26 +231,26 @@ test("a Feature command while p1 is down is remembered and applied when p1 is ba
   t.after(() => harness.close());
 
   harness.setReachable(false);
-  const failed = await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: false });
+  const failed = await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00189", enabled: false });
   assert.equal(failed.response.status, 502);
   assert.equal(failed.payload.applied, false);
 
   harness.setReachable(true);
-  await waitFor(() => harness.features["FEAT-00022"] === false, "remembered value applied after p1 returns");
+  await waitFor(() => harness.features["FEAT-00189"] === false, "remembered value applied after p1 returns");
 });
 
 test("demo reset returns every Feature to ON", async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());
 
-  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00022", enabled: false });
-  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00023", enabled: false });
-  assert.equal(harness.features["FEAT-00022"], false);
+  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00189", enabled: false });
+  await postTrigger(harness.baseUrl, { event: "feature", featureId: "FEAT-00187", enabled: false });
+  assert.equal(harness.features["FEAT-00189"], false);
 
   const reset = await postTrigger(harness.baseUrl, { event: "reset" });
   assert.equal(reset.response.status, 200);
   await waitFor(
-    () => harness.features["FEAT-00022"] === true && harness.features["FEAT-00023"] === true,
+    () => harness.features["FEAT-00189"] === true && harness.features["FEAT-00187"] === true,
     "features back to ON after reset",
   );
   const status = await health(harness.baseUrl);

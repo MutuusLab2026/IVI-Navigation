@@ -147,7 +147,7 @@ test("주행 중 정책 끄기는 주행·기능을 그대로 두고 안내만 �
   assert.equal(result.body.policyEnd, "notice");
   await sleep(50);
   assert.equal(await state(), "driving", "the drive is not interrupted");
-  assert.deepEqual((await getJson("/health")).body.features, { "FEAT-00022": true, "FEAT-00023": true, "FEAT-00024": true });
+  assert.deepEqual((await getJson("/health")).body.features, { "FEAT-00189": true, "FEAT-00187": true, "FEAT-00188": true });
   assert.deepEqual(await policyEnd(), { pending: true, acknowledged: false });
   assert.equal(policyEndShows(received).at(-1), true);
 });
@@ -222,7 +222,7 @@ test("이미 정차한 목적지 화면에서의 정책 끄기는 받기만 하�
 test("Kill 흐름에 들어가도 종료 예정 표시는 유지되고 늦게 연결한 화면도 현재 값을 받는다", async () => {
   await toDriving();
   await trigger("deactivate");
-  assert.equal((await trigger("notification", { featureId: "FEAT-00022" })).status, 200);
+  assert.equal((await trigger("notification", { featureId: "FEAT-00189" })).status, 200);
   assert.equal(await state(), "feature-problem-notification");
   assert.equal((await policyEnd()).pending, true);
   const late = await subscribe();

@@ -2,14 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 
 // Feature flags owned by the p1 screens. Defaults stay ON so a drive triggered
 // only through TRIGGER.cmd behaves exactly as before the per-Feature control.
-export const FEATURE_IDS = ["FEAT-00022", "FEAT-00023", "FEAT-00024"] as const;
+export const FEATURE_IDS = ["FEAT-00189", "FEAT-00187", "FEAT-00188"] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 export type FeatureFlags = Record<FeatureId, boolean>;
 
 const ALL_ON: FeatureFlags = {
-  "FEAT-00022": true,
-  "FEAT-00023": true,
-  "FEAT-00024": true,
+  "FEAT-00189": true,
+  "FEAT-00187": true,
+  "FEAT-00188": true,
 };
 
 // Wording of the Beginner Care Pass features, in the order the cards list them.
@@ -26,9 +26,9 @@ export type CareFeatureCopy = {
 };
 
 export const CARE_FEATURE_COPY: readonly CareFeatureCopy[] = [
-  { id: "FEAT-00023", title: "급가속 억제", offerLines: ["부드러운 출발로", "안전한 주행을 도와줍니다."], detail: "부드러운 출발로 안전한 주행을 도와줍니다.", safety: true },
-  { id: "FEAT-00022", title: "전방 안전거리 3단계", offerLines: ["적절한 차간거리를 유지하도록", "안전하게 미리 알려줍니다."], detail: "적절한 차간거리를 유지하도록 안전하게 미리 안내합니다.", safety: true },
-  { id: "FEAT-00024", title: "IC·JC 경로 사전 안내", offerLines: ["복잡한 분기점도", "미리 알려드립니다."], detail: "복잡한 분기점도 미리 알려드립니다.", safety: false },
+  { id: "FEAT-00187", title: "급가속 억제", offerLines: ["부드러운 출발로", "안전한 주행을 도와줍니다."], detail: "부드러운 출발로 안전한 주행을 도와줍니다.", safety: true },
+  { id: "FEAT-00189", title: "전방 안전거리 3단계", offerLines: ["적절한 차간거리를 유지하도록", "안전하게 미리 알려줍니다."], detail: "적절한 차간거리를 유지하도록 안전하게 미리 안내합니다.", safety: true },
+  { id: "FEAT-00188", title: "IC·JC 경로 사전 안내", offerLines: ["복잡한 분기점도", "미리 알려드립니다."], detail: "복잡한 분기점도 미리 알려드립니다.", safety: false },
 ];
 
 export const careFeaturesOf = (ids: readonly string[]) => CARE_FEATURE_COPY.filter((feature) => ids.includes(feature.id));

@@ -85,7 +85,7 @@ type Drive3DLayerProps = {
   playbackStartMs: number;
   // The following-distance alert is currently shown.
   followingAlertActive: boolean;
-  // Feature FEAT-00022: when off the route keeps its normal colour and no
+  // Feature FEAT-00189: when off the route keeps its normal colour and no
   // following-distance cue is drawn, even if a stage was seen before.
   followingDistanceEnabled?: boolean;
   // The IC/JC guidance is shown (starts the lane change if it has not yet).
