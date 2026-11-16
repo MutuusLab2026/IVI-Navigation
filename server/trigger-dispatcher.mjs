@@ -42,7 +42,8 @@ const FEATURE_IDS = new Set(Object.keys(FEATURE_CONFIG));
 // per-Feature on/off command for p1 (value carried in the event, no Unleash).
 // A/B 종료·시작: Unleash가 있으면 dispatcher가 Flag를 계속 보다가 스스로 하고(`ab-follow`), 웹은 Unleash 없이 동작할 때만
 // `ab-stop`(종료)과 `ab`의 `policy`(대상 그룹·적용 기간, 아래 ab-policy-local.mjs)로 직접 알린다.
-// ab-preload: 정책을 등록할 때 9화면을 보이지 않게 미리 띄워 둔다(뷰어가 숨겨진 채 로드). 보여 주는 것은 활성화(`ab`) 때다.
+// ab-preload: 웹이 정책을 등록할 때 보낸다(운영자 확정 2026-11-16). 9화면을 보이지 않게 미리 띄워 둔다(뷰어가 숨겨진 채 로드). 보여 주는 것은 활성화(`ab`) 때다.
+// ab-prepare: 수동 시험용. 전체를 초기화하고 9화면을 모두 2D 초기 상태로 보이게 대기시킨다(주행 없음).
 const ALLOWED_EVENTS = new Set(["offer", "kill", "deactivate", "reset", "ab-prepare", "ab-preload", "ab", "ab-stop", "feature"]);
 const ALLOWED_FIELDS = new Set(["event", "variant", "instance", "ratio", "policyName", "flag", "featureId", "enabled", "featureName", "policy"]);
 // `deactivate` only: name of the policy Operation Web turned off (banner text).
@@ -338,7 +339,8 @@ async function buildPlan({ body, topology, unleash }) {
   const { event, variant, instance, ratio, policyName, flag, featureId, featureName, enabled, policy } = parseTriggerBody(body);
   if (!ALLOWED_EVENTS.has(event)) throw new HttpError(400, "UNSUPPORTED_EVENT", "Unsupported event: " + event, { supportedEvents: [...ALLOWED_EVENTS] });
   if (variant || instance) throw new HttpError(400, "INVALID_TARGET", "Public commands select their own screens; variant/instance are not supported.");
-  if (event === "ab-prepare") return { event, internalEvent: "reset", targets: topology.all, targetLabel: { rule: "ab-initial" } };
+  // 정책 등록 대기 화면: 전체를 초기화해 9개 A/B 화면이 모두 2D 초기 상태가 되게 하고, applyTrigger가 9화면 모드로 전환한다.
+  if (event === "ab-prepare") return { event, internalEvent: "reset", targets: topology.all, targetLabel: { rule: "ab-initial-2d" } };
   // A/B 화면 미리 준비: 9화면만 처음 상태로 돌려 두고 뷰어가 숨겨진 채 로드하게 한다. 뷰어가 보여 주는 화면(displayMode)은 바꾸지 않는다.
   if (event === "ab-preload") return { event, internalEvent: "reset", targets: topology.instances, targetLabel: { rule: "ab-preload" } };
   // A/B 종료: 9화면만 처음 상태로 돌린다(p1은 건드리지 않는다). 뷰어는 단일 화면 모드로 돌아간다.
@@ -517,7 +519,7 @@ async function applyTrigger({ entry, body, topology, unleash, runtime }) {
     if (ok) {
       if ((plan.event === "ab" && !plan.noStart) || plan.event === "ab-prepare") runtime.displayMode = "ab";
       if (["offer", "reset", "ab-stop"].includes(plan.event) || plan.noStart) runtime.displayMode = "single";
-      // 9화면을 미리 띄워 둘지(뷰어가 읽는다): 등록(ab-preload)과 시작(ab)이 켜고, 초기화·체험권 제안(offer)이 끈다.
+      // 9화면을 준비했는지(뷰어가 읽는다): 등록(ab-prepare/ab-preload)과 시작(ab)이 켜고, 초기화·체험권 제안(offer)이 끈다.
       if (plan.event === "ab-preload" || plan.event === "ab-prepare" || (plan.event === "ab" && !plan.noStart)) runtime.abPrepared = true;
       if (["offer", "reset"].includes(plan.event)) runtime.abPrepared = false;
       // 9화면을 처음 상태로 돌리는 명령이 성공하면 진행 중이던 A/B는 끝난 것이다.
@@ -618,8 +620,9 @@ const WALL_HTML = `<!doctype html>
 <main id="wall" class="wall"><div class="status">화면을 기다리는 중...</div></main>
 <main id="abwall" class="wall"></main>
 <script>
-  // 두 벽을 따로 둔다: wall은 기능제어 화면(p1) 하나, abwall은 A/B 9화면. 보이는 쪽만 바꾸고 iframe은 다시 만들지 않아서
-  // 정책을 등록할 때(abPrepared) 9화면을 보이지 않게 미리 띄워 두면 활성화(displayMode ab) 때 다시 로드하지 않고 바로 보여 준다.
+  // 두 벽을 따로 둔다: wall은 기능제어 화면(p1) 하나, abwall은 A/B 9화면. 보이는 쪽만 바꾸고 iframe은 다시 만들지 않는다.
+  // 정책을 등록할 때(ab-preload) 9화면을 보이지 않게 미리 띄워 두면 활성화(displayMode ab) 때 다시 로드하지 않고 바로 보여 준다.
+  // (수동 시험용 ab-prepare는 9화면을 바로 보이게 대기시킨다.)
   const wall = document.getElementById('wall');
   const abwall = document.getElementById('abwall');
   let signature = '';
