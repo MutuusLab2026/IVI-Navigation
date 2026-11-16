@@ -311,15 +311,15 @@ Unleash는 A/B Test(시나리오 2)에만 쓴다.
 
 | Feature | 끄면 IVI에서 일어나는 일 |
 | --- | --- |
-| `FEAT-00022` 전방 안전거리 3단계 | 전방 안전거리 경고 카드·단계 색상이 나오지 않는다 |
-| `FEAT-00023` 급가속 억제 | 화면에는 영향이 없다(상태만 기록) |
-| `FEAT-00024` IC·JC 경로 사전 안내 | 친절한 IC·JC 사전 안내가 나오지 않는다(일반 경로 안내는 유지) |
+| `FEAT-00189` 전방 안전거리 3단계 | 전방 안전거리 경고 카드·단계 색상이 나오지 않는다 |
+| `FEAT-00187` 급가속 억제 | 화면에는 영향이 없다(상태만 기록) |
+| `FEAT-00188` IC·JC 경로 사전 안내 | 친절한 IC·JC 사전 안내가 나오지 않는다(일반 경로 안내는 유지) |
 
 ```http
 POST http://127.0.0.1:4176/mock/trigger
 Content-Type: application/json
 
-{"event":"feature","featureId":"FEAT-00022","enabled":false}
+{"event":"feature","featureId":"FEAT-00189","enabled":false}
 ```
 
 - `featureId`와 `enabled`는 `feature` 이벤트에서만 허용한다. 대상은 p1 하나이며 화면 상태와 무관하게 받는다. 알 수 없는 `featureId`나 boolean이 아닌 값은 400이다.
@@ -328,7 +328,7 @@ Content-Type: application/json
 - `reset`(데모 초기화)을 받으면 모든 Feature가 기본값 ON으로 돌아가고 p1에도 바로 반영된다.
 - 정책 단위의 켜기·끄기는 기존 `offer`/`deactivate`다. `deactivate`는 상태에 따라 달리 받는다: 적용 중 카드(`active`, 정차 중)는 적용 완료 카드와 같은 모양의 해제 안내(그 시점에 켜져 있던 기능 줄, `확인`을 눌러야 닫힘), 주행 전 카드(offer·적용 중·확인)는 닫고 기본 화면, 주행 중에는 주행·기능을 그대로 두고 "이번 주행까지만 기능이 적용됩니다" 안내(위쪽 오른쪽의 큰 글씨 카드, 확인 버튼 없이 약 10초 뒤 사라짐, 정책이 다시 켜지면 바로 거둠)를 띄운다. 자세한 표는 [`docs/events-and-triggers.md`](docs/events-and-triggers.md)의 "정책 끄기"에 있다.
 - `kill`에는 `featureId`(`FEAT-NNNNN`)와 `featureName`(60자 이하)을 선택으로 실을 수 있고, 서버는 값을 받아 `kill-feature` 이벤트로 내보내지만, 지금 p1 Kill 카드는 main과 같은 기본 문구만 보여 주고 이름은 쓰지 않는다(문구 논의 뒤 다시 쓸 수 있게 필드는 남겨 둠, 2026-11-10). Kill Switch 적용 뒤 정상 주행 중에도 `kill`을 한 번 더 받는다(두 번째 Kill Switch).
-- 사용자 직접 끄기: 체험권 "적용되었습니다" 카드에서 안전 기능(FEAT-00022, FEAT-00023)은 잠겨 있고 FEAT-00024만 끌 수 있다. 우선순위는 Kill Switch·Safe Default > 운영자 정책 > 사용자 설정이며, 운영자가 꺼 둔 기능은 사용자가 켤 수 없다. IVI 안에서만 동작하며 웹과 동기화하지 않는다(`POST /mock/action/user-feature`).
+- 사용자 직접 끄기: 체험권 "적용되었습니다" 카드에서 안전 기능(FEAT-00189, FEAT-00187)은 잠겨 있고 FEAT-00188만 끌 수 있다. 우선순위는 Kill Switch·Safe Default > 운영자 정책 > 사용자 설정이며, 운영자가 꺼 둔 기능은 사용자가 켤 수 없다. IVI 안에서만 동작하며 웹과 동기화하지 않는다(`POST /mock/action/user-feature`).
 - 테스트: `npm.cmd run test:features`.
 
 ## Unleash SDK로 A/B 배정 (시나리오 2, 선택)

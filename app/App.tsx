@@ -173,8 +173,8 @@ export default function App({ view = "3d", instance = "" }: AppProps) {
   // so it can be switched back on).
   const operatorCareFeatures = careFeaturesOn(operatorFeatures);
   const deactivatedCareFeatures = careFeaturesOf(deactivatedFeatures);
-  const followingDistanceEnabled = features["FEAT-00022"];
-  const icjcEnabled = features["FEAT-00024"];
+  const followingDistanceEnabled = features["FEAT-00189"];
+  const icjcEnabled = features["FEAT-00188"];
   const [scenario, setScenario] = useState<ScenarioState>("default");
   // 주행 중 정책이 꺼졌다는 안내(서버 `policy-end`). 주행·기능은 그대로 두고 "확인"까지 배너만 보인다.
   const [policyEndVisible, setPolicyEndVisible] = useState(false);

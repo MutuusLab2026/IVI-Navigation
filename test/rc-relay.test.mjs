@@ -61,7 +61,7 @@ async function createFakeRc() {
 }
 
 async function createHarness() {
-  const features = { "FEAT-00022": true, "FEAT-00023": true, "FEAT-00024": true };
+  const features = { "FEAT-00189": true, "FEAT-00187": true, "FEAT-00188": true };
   const received = [];
   const screen = http.createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/health") {
@@ -116,12 +116,12 @@ test("rcEventBody maps RC events to public commands and keeps only the fields ea
   assert.deepEqual(rcEventBody({ event: "offer", requestId: 3 }), { event: "offer" });
   assert.deepEqual(rcEventBody({ event: "notification", requestId: 4 }), { event: "kill" });
   assert.deepEqual(
-    rcEventBody({ event: "notification", featureId: "FEAT-00022", featureName: "전방 안전거리 3단계", policyName: "ignored" }),
-    { event: "kill", featureId: "FEAT-00022", featureName: "전방 안전거리 3단계" },
+    rcEventBody({ event: "notification", featureId: "FEAT-00189", featureName: "전방 안전거리 3단계", policyName: "ignored" }),
+    { event: "kill", featureId: "FEAT-00189", featureName: "전방 안전거리 3단계" },
   );
   assert.deepEqual(rcEventBody({ event: "deactivate", policyName: "Beginner Care Pass", featureId: "ignored" }), { event: "deactivate", policyName: "Beginner Care Pass" });
-  assert.deepEqual(rcEventBody({ event: "feature", featureId: "FEAT-00024", enabled: false }), { event: "feature", featureId: "FEAT-00024", enabled: false });
-  assert.deepEqual(rcEventBody({ event: "offer", featureId: "FEAT-00022" }), { event: "offer" });
+  assert.deepEqual(rcEventBody({ event: "feature", featureId: "FEAT-00188", enabled: false }), { event: "feature", featureId: "FEAT-00188", enabled: false });
+  assert.deepEqual(rcEventBody({ event: "offer", featureId: "FEAT-00189" }), { event: "offer" });
 });
 
 test("RC offer and notification reach p1; the Kill notification carries the Feature name", async (t) => {
@@ -131,10 +131,10 @@ test("RC offer and notification reach p1; the Kill notification carries the Feat
   harness.rc.publish({ event: "offer", requestId: 1 });
   await waitFor(() => harness.received.some((body) => body.event === "offer"), "offer at p1");
 
-  harness.rc.publish({ event: "notification", requestId: 2, featureId: "FEAT-00022", featureName: "전방 안전거리 3단계" });
+  harness.rc.publish({ event: "notification", requestId: 2, featureId: "FEAT-00189", featureName: "전방 안전거리 3단계" });
   await waitFor(() => harness.received.some((body) => body.event === "notification"), "notification at p1");
   const kill = harness.received.find((body) => body.event === "notification");
-  assert.equal(kill.featureId, "FEAT-00022");
+  assert.equal(kill.featureId, "FEAT-00189");
   assert.equal(kill.featureName, "전방 안전거리 3단계");
 
   // 필드 없는 notification(옛 RC카 서버)도 그대로 동작한다.
@@ -156,15 +156,15 @@ test("RC feature sets the Feature value exactly like a feature event sent straig
   const harness = await createHarness();
   t.after(() => harness.close());
 
-  harness.rc.publish({ event: "feature", requestId: 6, featureId: "FEAT-00024", enabled: false });
-  await waitFor(() => harness.features["FEAT-00024"] === false, "FEAT-00024 off at p1");
+  harness.rc.publish({ event: "feature", requestId: 6, featureId: "FEAT-00188", enabled: false });
+  await waitFor(() => harness.features["FEAT-00188"] === false, "FEAT-00188 off at p1");
   const status = await harness.health();
-  const entry = status.features.find((item) => item.featureId === "FEAT-00024");
+  const entry = status.features.find((item) => item.featureId === "FEAT-00188");
   assert.equal(entry.enabled, false);
   assert.equal(entry.source, "push");
 
-  harness.rc.publish({ event: "feature", requestId: 7, featureId: "FEAT-00024", enabled: true });
-  await waitFor(() => harness.features["FEAT-00024"] === true, "FEAT-00024 back on at p1");
+  harness.rc.publish({ event: "feature", requestId: 7, featureId: "FEAT-00188", enabled: true });
+  await waitFor(() => harness.features["FEAT-00188"] === true, "FEAT-00188 back on at p1");
 });
 
 test("invalid or unknown RC events never reach p1", async (t) => {
@@ -172,14 +172,14 @@ test("invalid or unknown RC events never reach p1", async (t) => {
   t.after(() => harness.close());
 
   harness.rc.publish({ event: "feature", featureId: "nope", enabled: false });
-  harness.rc.publish({ event: "feature", featureId: "FEAT-00022", enabled: "off" });
+  harness.rc.publish({ event: "feature", featureId: "FEAT-00189", enabled: "off" });
   harness.rc.publish({ event: "feature", featureId: "FEAT-99999", enabled: false });
   harness.rc.publish({ event: "fault" });
   harness.rc.publish({ event: "reset" });
   harness.rc.publish({ event: "policy" });
   await delay(200);
   assert.deepEqual(harness.received, []);
-  assert.deepEqual(harness.features, { "FEAT-00022": true, "FEAT-00023": true, "FEAT-00024": true });
+  assert.deepEqual(harness.features, { "FEAT-00189": true, "FEAT-00187": true, "FEAT-00188": true });
 });
 
 test("RC events and direct web events end in the same state", async (t) => {
@@ -187,20 +187,20 @@ test("RC events and direct web events end in the same state", async (t) => {
   t.after(() => harness.close());
 
   // 같은 명령을 RC로 보냈을 때와 웹이 직접 보냈을 때 p1이 받는 값이 같아야 한다(직접 경로는 RC가 없을 때의 폴백이다).
-  harness.rc.publish({ event: "feature", featureId: "FEAT-00022", enabled: false });
-  await waitFor(() => harness.features["FEAT-00022"] === false, "RC feature");
+  harness.rc.publish({ event: "feature", featureId: "FEAT-00189", enabled: false });
+  await waitFor(() => harness.features["FEAT-00189"] === false, "RC feature");
   const viaRc = await harness.health();
 
   const direct = await fetch(`${harness.baseUrl}/mock/trigger`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ event: "feature", featureId: "FEAT-00023", enabled: false }),
+    body: JSON.stringify({ event: "feature", featureId: "FEAT-00187", enabled: false }),
   });
   assert.equal(direct.status, 200);
   const both = await harness.health();
   assert.deepEqual(
     both.features.map((item) => [item.featureId, item.enabled, item.source]),
-    [["FEAT-00022", false, "push"], ["FEAT-00023", false, "push"], ["FEAT-00024", true, "default"]],
+    [["FEAT-00189", false, "push"], ["FEAT-00187", false, "push"], ["FEAT-00188", true, "default"]],
   );
-  assert.equal(viaRc.features.find((item) => item.featureId === "FEAT-00022").source, "push");
+  assert.equal(viaRc.features.find((item) => item.featureId === "FEAT-00189").source, "push");
 });

@@ -114,20 +114,20 @@ async function createHarness(unleash, options = {}) {
 
 test("Unleash: 시작한 A/B의 Flag가 꺼지면 dispatcher가 9화면을 스스로 끝낸다", async (t) => {
   const unleash = fakeUnleash();
-  unleash.flags.set("AB.FEAT-00023.001", { enabled: true, weights: { a: 50, b: 50 } });
+  unleash.flags.set("AB.FEAT-00187.001", { enabled: true, weights: { a: 50, b: 50 } });
   const harness = await createHarness(unleash);
   t.after(() => harness.close());
 
-  const started = await harness.post({ event: "ab", ratio: { a: 50, b: 50 }, flag: "AB.FEAT-00023.001" });
+  const started = await harness.post({ event: "ab", ratio: { a: 50, b: 50 }, flag: "AB.FEAT-00187.001" });
   assert.equal(started.status, 200);
   assert.equal(started.payload.assignment.source, "sdk");
   assert.equal(harness.starts().length, 9);
   let health = await harness.health();
   assert.equal(health.displayMode, "ab");
-  assert.equal(health.abSession.flag, "AB.FEAT-00023.001");
+  assert.equal(health.abSession.flag, "AB.FEAT-00187.001");
 
   const resetsBefore = harness.resets().length;
-  unleash.flags.get("AB.FEAT-00023.001").enabled = false; // Unleash에서 끈다(웹이든 관리 화면이든 같다)
+  unleash.flags.get("AB.FEAT-00187.001").enabled = false; // Unleash에서 끈다(웹이든 관리 화면이든 같다)
   await waitFor(async () => (await harness.health()).abSession === null, "the A/B session to end");
   health = await harness.health();
   assert.equal(health.displayMode, "single");
@@ -137,19 +137,19 @@ test("Unleash: 시작한 A/B의 Flag가 꺼지면 dispatcher가 9화면을 스�
 
 test("Unleash: Flag가 지워져도 끝나고, 같은 Flag를 다시 켜면 스스로 다시 시작한다", async (t) => {
   const unleash = fakeUnleash();
-  unleash.flags.set("AB.FEAT-00023.001", { enabled: true, weights: { a: 30, b: 70 } });
+  unleash.flags.set("AB.FEAT-00187.001", { enabled: true, weights: { a: 30, b: 70 } });
   const harness = await createHarness(unleash);
   t.after(() => harness.close());
   await delay(120); // 감시가 지금 켜진 Flag를 기준으로 삼는다(이때 이미 켜져 있던 것은 자동 시작하지 않는다)
   assert.equal(harness.starts().length, 0, "a flag that was already on at startup does not start by itself");
 
-  await harness.post({ event: "ab", ratio: { a: 30, b: 70 }, flag: "AB.FEAT-00023.001" });
-  unleash.flags.delete("AB.FEAT-00023.001");
+  await harness.post({ event: "ab", ratio: { a: 30, b: 70 }, flag: "AB.FEAT-00187.001" });
+  unleash.flags.delete("AB.FEAT-00187.001");
   await waitFor(async () => (await harness.health()).abSession === null, "the session to end when the flag is gone");
 
   const startsBefore = harness.starts().length;
-  unleash.flags.set("AB.FEAT-00023.001", { enabled: true, weights: { a: 30, b: 70 } }); // Unleash 관리 화면에서 다시 켠다
-  await waitFor(async () => (await harness.health()).abSession?.flag === "AB.FEAT-00023.001", "the A/B to start by itself");
+  unleash.flags.set("AB.FEAT-00187.001", { enabled: true, weights: { a: 30, b: 70 } }); // Unleash 관리 화면에서 다시 켠다
+  await waitFor(async () => (await harness.health()).abSession?.flag === "AB.FEAT-00187.001", "the A/B to start by itself");
   const health = await harness.health();
   assert.equal(health.abSession.source, "sdk");
   assert.deepEqual(health.abSession.ratio, { a: 30, b: 70 }, "the ratio comes from the flag's variant weights");
@@ -163,8 +163,8 @@ test("Unleash: 웹의 ab가 먼저 시작한 Flag를 감시가 또 시작하지 
   t.after(() => harness.close());
   await delay(120);
 
-  unleash.flags.set("AB.FEAT-00023.002", { enabled: true, weights: { a: 50, b: 50 } });
-  const started = await harness.post({ event: "ab", ratio: { a: 50, b: 50 }, flag: "AB.FEAT-00023.002" });
+  unleash.flags.set("AB.FEAT-00187.002", { enabled: true, weights: { a: 50, b: 50 } });
+  const started = await harness.post({ event: "ab", ratio: { a: 50, b: 50 }, flag: "AB.FEAT-00187.002" });
   assert.equal(started.status, 200);
   await delay(250); // 감시가 몇 번 돈다
   assert.equal(harness.starts().length, 9, "started exactly once");
@@ -172,11 +172,11 @@ test("Unleash: 웹의 ab가 먼저 시작한 Flag를 감시가 또 시작하지 
 
 test("Unleash에서 꺼져 있는 Flag로 ab가 오면 시작하지 않고 9화면을 처음 상태로 둔다", async (t) => {
   const unleash = fakeUnleash();
-  unleash.flags.set("AB.FEAT-00023.003", { enabled: false, weights: { a: 50, b: 50 } });
+  unleash.flags.set("AB.FEAT-00187.003", { enabled: false, weights: { a: 50, b: 50 } });
   const harness = await createHarness(unleash);
   t.after(() => harness.close());
 
-  const result = await harness.post({ event: "ab", ratio: { a: 50, b: 50 }, flag: "AB.FEAT-00023.003" });
+  const result = await harness.post({ event: "ab", ratio: { a: 50, b: 50 }, flag: "AB.FEAT-00187.003" });
   assert.equal(result.status, 200);
   assert.equal(result.payload.assignment.reason, "flag-disabled");
   assert.equal(harness.starts().length, 0);
@@ -187,11 +187,11 @@ test("Unleash에서 꺼져 있는 Flag로 ab가 오면 시작하지 않고 9화�
 
 test("대상 그룹이 아니면(Unleash 판단) 모든 화면이 대조군 A로 시작한다", async (t) => {
   const unleash = fakeUnleash();
-  unleash.flags.set("AB.FEAT-00023.004", { enabled: true, weights: { a: 50, b: 50 }, segmentMismatch: true });
+  unleash.flags.set("AB.FEAT-00187.004", { enabled: true, weights: { a: 50, b: 50 }, segmentMismatch: true });
   const harness = await createHarness(unleash);
   t.after(() => harness.close());
 
-  const result = await harness.post({ event: "ab", ratio: { a: 50, b: 50 }, flag: "AB.FEAT-00023.004" });
+  const result = await harness.post({ event: "ab", ratio: { a: 50, b: 50 }, flag: "AB.FEAT-00187.004" });
   assert.equal(result.payload.assignment.reason, "segment-not-matched");
   assert.equal(result.payload.assignment.bCount, 0);
   assert.equal(harness.starts().length, 9);
@@ -256,7 +256,7 @@ test("SDK가 평가하지 못한 정책(Unleash에 없음)도 정책 요약이 �
   const result = await harness.post({
     event: "ab",
     ratio: { a: 70, b: 30 },
-    flag: "AB.FEAT-00023.005",
+    flag: "AB.FEAT-00187.005",
     policy: { conditions: [{ field: "ageGroup", operator: "IN", value: "20대" }] },
   });
   assert.equal(result.payload.assignment.source, "local");
@@ -280,11 +280,11 @@ test("policy 필드 검증과 ab 이외 이벤트에서의 거절", async (t) =>
 
 test("reset과 offer(9화면 모드)는 진행 중이던 A/B 세션을 지운다", async (t) => {
   const unleash = fakeUnleash();
-  unleash.flags.set("AB.FEAT-00023.001", { enabled: true, weights: { a: 50, b: 50 } });
+  unleash.flags.set("AB.FEAT-00187.001", { enabled: true, weights: { a: 50, b: 50 } });
   const harness = await createHarness(unleash);
   t.after(() => harness.close());
 
-  await harness.post({ event: "ab", ratio: { a: 50, b: 50 }, flag: "AB.FEAT-00023.001" });
+  await harness.post({ event: "ab", ratio: { a: 50, b: 50 }, flag: "AB.FEAT-00187.001" });
   assert.ok((await harness.health()).abSession);
   await harness.post({ event: "reset" });
   assert.equal((await harness.health()).abSession, null);

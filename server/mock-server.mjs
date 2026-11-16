@@ -142,9 +142,9 @@ const POLICY_NAME_MAX = 120;
 // `feature` events (relayed by the dispatcher) set these values; they stay ON
 // by default so the screen is usable without a web.
 const featureFlags = {
-  "FEAT-00022": true,
-  "FEAT-00023": true,
-  "FEAT-00024": true,
+  "FEAT-00189": true,
+  "FEAT-00187": true,
+  "FEAT-00188": true,
 };
 const knownFeatureIds = new Set(Object.keys(featureFlags));
 
@@ -153,7 +153,7 @@ const knownFeatureIds = new Set(Object.keys(featureFlags));
 //  - 운영자가 꺼 둔 기능은 사용자가 켤 수 없고(요청 거절),
 //  - 안전 기능(ASIL 등급이 있는 기능)은 사용자가 끌 수 없다.
 // 실제로 동작하는 기능은 두 값을 합친 effectiveFeatureFlags()다. 새 체험권 제안(offer)이나 reset 때 비운다.
-const SAFETY_FEATURE_IDS = new Set(["FEAT-00022", "FEAT-00023"]);
+const SAFETY_FEATURE_IDS = new Set(["FEAT-00189", "FEAT-00187"]);
 const userDisabledFeatures = new Set();
 function effectiveFeatureFlags() {
   const effective = { ...featureFlags };
@@ -281,7 +281,7 @@ function scheduleDrivingSequence() {
   drivingSequenceTimers = scheduledStates.map(([delayMs, state]) =>
     setTimeout(() => {
       if (currentState === "driving") {
-        if (state === "following-distance-alert" && !effectiveFeatureFlags()["FEAT-00022"]) return;
+        if (state === "following-distance-alert" && !effectiveFeatureFlags()["FEAT-00189"]) return;
         scenarioPhase = state;
         broadcast(state, `driving-sequence-${state}`);
       }
@@ -573,12 +573,12 @@ const server = createServer(async (request, response) => {
         sendJson(response, 400, { error: policyName.error, instance: instanceId });
         return;
       }
-      if (eventName === "distance-alert" && !effectiveFeatureFlags()["FEAT-00022"]) {
-        sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00022", instance: instanceId });
+      if (eventName === "distance-alert" && !effectiveFeatureFlags()["FEAT-00189"]) {
+        sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00189", instance: instanceId });
         return;
       }
-      if (eventName === "icjc" && !effectiveFeatureFlags()["FEAT-00024"]) {
-        sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00024", instance: instanceId });
+      if (eventName === "icjc" && !effectiveFeatureFlags()["FEAT-00188"]) {
+        sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00188", instance: instanceId });
         return;
       }
       // 정책 끄기: active 밖의 상태는 아래처럼 따로 받는다(active는 기존 규칙으로 해제 배너).
@@ -752,8 +752,8 @@ const server = createServer(async (request, response) => {
 
   if (request.method === "POST" && touchActions.has(url.pathname)) {
     const action = touchActions.get(url.pathname);
-    if (url.pathname === "/mock/action/icjc-progress" && !effectiveFeatureFlags()["FEAT-00024"]) {
-      sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00024", state: currentState });
+    if (url.pathname === "/mock/action/icjc-progress" && !effectiveFeatureFlags()["FEAT-00188"]) {
+      sendJson(response, 409, { ok: false, error: "FEATURE_DISABLED", featureId: "FEAT-00188", state: currentState });
       return;
     }
     if (currentState !== action.from) {

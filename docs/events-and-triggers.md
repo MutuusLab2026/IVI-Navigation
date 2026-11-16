@@ -52,8 +52,8 @@ Web 연동 여부와 관계없이 먼저 RUN.cmd 하나만 실행한다.
 | Web A/B 등록 성공 | {"event":"ab-prepare"} | 9화면으로 전환하고 모두 2D 초기 상태로 대기. 주행 없음 |
 | Web A/B 정책 활성화 | {"event":"ab","ratio":{"a":...,"b":...},"flag":"AB.…"} (flag는 ab-flag capability가 있을 때만) | 9대 배정·주행 |
 | Web 일반 정책 Flag ON·Kill 요청 | offer·kill. RC 연결 시 완료 SSE 사용 | 4200 |
-| Web Feature별 켜기·끄기 | {"event":"feature","featureId":"FEAT-00022","enabled":false} | 4176 → 4200 |
-| Web Kill Switch 요청 | {"event":"kill","featureId":"FEAT-00022","featureName":"…"} (두 필드는 선택) | 4176 → 4200 |
+| Web Feature별 켜기·끄기 | {"event":"feature","featureId":"FEAT-00189","enabled":false} | 4176 → 4200 |
+| Web Kill Switch 요청 | {"event":"kill","featureId":"FEAT-00189","featureName":"…"} (두 필드는 선택) | 4176 → 4200 |
 | POST :4176/mock/trigger | Web·수동 공통 외부 이벤트 | Dispatcher가 대상 결정 |
 | /mock/action/* | 별도 event Body 없음 | 해당 화면 내부 UI 동작 |
 
